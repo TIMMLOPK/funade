@@ -12,11 +12,18 @@
 //! Funade writes only those snippets. A release folder holds the Caddyfile
 //! and its snippets together, so the folder is a complete Caddy config.
 
+mod router;
+
 use std::collections::{BTreeMap, BTreeSet};
+
+pub use router::Caddy;
 
 use crate::release::{Emitted, File};
 
 pub const CADDYFILE: &str = "Caddyfile";
+
+/// The folder, beside the Caddyfile, that holds the snippets.
+pub const SNIPPETS: &str = "funade";
 
 fn snippet(service: &str) -> String {
     format!("funade/{service}.caddy")

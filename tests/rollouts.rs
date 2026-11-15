@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use common::{POLICY, engine, settle, sha};
 use funade::engine::Outcome;
-use funade::model::Action::{Admit, Build, Confirm, Evict, Reject, Retire, Start};
+use funade::model::Action::{Admit, Build, Confirm, Evict, Reject, Replace, Retire, Start};
+use funade::model::Jobs::{Run, Skip};
 use funade::model::{Reason, Sha, Verdict};
 use funade::ports::{Clock, PortError};
 use funade::sim::{Behaviour, Sim};
@@ -19,6 +20,14 @@ fn live(sim: &Sim) -> Option<Sha> {
     sim.world().routed.clone()
 }
 
+/// The release whose in-place services are in place.
+fn in_place(sim: &Sim) -> Option<Sha> {
+    sim.world()
+        .in_place
+        .as_ref()
+        .map(|applied| applied.by.clone())
+}
+
 /// A server where `a` has been live long enough to have passed.
 fn serving_a() -> Sim {
     let sim = Sim::new();
@@ -27,7 +36,7 @@ fn serving_a() -> Sim {
 }
 
 #[test]
-fn first_deploy_builds_starts_admits_and_confirms() {
+fn first_deploy_replaces_in_place_services_then_starts_admits_and_confirms() {
     let sim = Sim::new();
     let a = sha("a");
     let steps = settle(&engine(&sim), &sim, &a);
@@ -35,6 +44,7 @@ fn first_deploy_builds_starts_admits_and_confirms() {
         steps,
         [
             Build(a.clone()),
+            Replace(a.clone(), Run),
             Start(a.clone()),
             Admit(a.clone()),
             Confirm(a.clone())
@@ -78,6 +88,11 @@ fn release_that_never_gets_healthy_takes_no_traffic_and_is_not_retried() {
     };
     assert_eq!(engine.deploy(&b).unwrap(), failed);
     assert_eq!(live(&sim), Some(a.clone()));
+    assert_eq!(
+        in_place(&sim),
+        Some(a.clone()),
+        "the old in-place services are back"
+    );
     assert_eq!(running(&sim), [a]);
 
     let before = sim.now();
@@ -106,7 +121,7 @@ fn release_that_exits_fails_to_start() {
 }
 
 #[test]
-fn failed_build_starts_nothing() {
+fn failed_build_touches_nothing() {
     let sim = serving_a();
     let b = sha("b");
     sim.script(&b, Behaviour::BuildFails);
@@ -119,7 +134,7 @@ fn failed_build_starts_nothing() {
 }
 
 #[test]
-fn release_that_breaks_while_soaking_hands_traffic_back() {
+fn release_that_breaks_while_soaking_hands_traffic_back_first() {
     let sim = serving_a();
     let (a, b) = (sha("a"), sha("b"));
     sim.script(&b, Behaviour::BreaksAfter(Duration::from_secs(60)));
@@ -132,7 +147,8 @@ fn release_that_breaks_while_soaking_hands_traffic_back() {
         [
             Reject(b.clone(), Reason::SoakFailed),
             Admit(a.clone()),
-            Evict(b)
+            Evict(b),
+            Replace(a.clone(), Skip),
         ]
     );
     assert_eq!(live(&sim), Some(a.clone()));
@@ -140,19 +156,28 @@ fn release_that_breaks_while_soaking_hands_traffic_back() {
 }
 
 #[test]
-fn rollback_restarts_the_old_release_behind_the_gate() {
+fn rollback_puts_the_old_release_back_without_running_its_jobs() {
     let sim = serving_a();
     let (a, b) = (sha("a"), sha("b"));
     let engine = engine(&sim);
     settle(&engine, &sim, &b);
 
     let steps = settle(&engine, &sim, &a);
-    assert_eq!(steps, [Start(a.clone()), Admit(a.clone()), Retire(b)]);
-    assert_eq!(live(&sim), Some(a));
+    assert_eq!(
+        steps,
+        [
+            Replace(a.clone(), Skip),
+            Start(a.clone()),
+            Admit(a.clone()),
+            Retire(b.clone())
+        ]
+    );
+    assert_eq!(live(&sim), Some(a.clone()));
+    assert_eq!(sim.world().jobs_run, [a, b], "each release migrated once");
 }
 
 #[test]
-fn rollback_during_the_soak_window_is_one_step() {
+fn rollback_during_the_soak_window_moves_traffic_in_one_step() {
     let sim = serving_a();
     let (a, b) = (sha("a"), sha("b"));
     let engine = engine(&sim);
@@ -160,6 +185,7 @@ fn rollback_during_the_soak_window_is_one_step() {
 
     assert_eq!(engine.step(&a).unwrap(), Admit(a.clone()));
     assert_eq!(engine.step(&a).unwrap(), Retire(b.clone()));
+    assert_eq!(engine.step(&a).unwrap(), Replace(a.clone(), Skip));
     assert_eq!(
         sim.world().verdicts.get(&b),
         None,
@@ -181,12 +207,93 @@ fn push_during_the_soak_window_waits_for_the_verdict() {
             Build(c.clone()),
             Confirm(b.clone()),
             Retire(a),
+            Replace(c.clone(), Run),
             Start(c.clone()),
             Admit(c.clone()),
             Confirm(c.clone()),
             Retire(b),
         ]
     );
+}
+
+#[test]
+fn worker_that_crashes_fails_the_release_before_anything_routed_starts() {
+    let sim = serving_a();
+    let (a, b) = (sha("a"), sha("b"));
+    sim.script(&b, Behaviour::WorkerCrashes);
+
+    let steps = settle(&engine(&sim), &sim, &b);
+    assert_eq!(
+        steps,
+        [
+            Build(b.clone()),
+            Replace(b.clone(), Run),
+            Reject(b.clone(), Reason::StartFailed),
+            Replace(a.clone(), Skip),
+        ]
+    );
+    assert_eq!(live(&sim), Some(a.clone()));
+    assert_eq!(running(&sim), [a]);
+}
+
+#[test]
+fn failed_migration_fails_the_release_and_the_old_services_come_back() {
+    let sim = serving_a();
+    let (a, b) = (sha("a"), sha("b"));
+    sim.script(&b, Behaviour::JobFails);
+
+    let outcome = engine(&sim).deploy(&b).unwrap();
+    assert!(matches!(
+        outcome,
+        Outcome::Failed {
+            reason: Reason::StartFailed,
+            ..
+        }
+    ));
+    assert_eq!(in_place(&sim), Some(a));
+}
+
+#[test]
+fn deploy_that_does_not_change_the_in_place_services_leaves_them_running() {
+    let sim = Sim::new();
+    let (a, b) = (sha("a"), sha("b"));
+    sim.world().same_in_place.extend([a.clone(), b.clone()]);
+    let engine = engine(&sim);
+    settle(&engine, &sim, &a);
+
+    let steps = settle(&engine, &sim, &b);
+    assert_eq!(
+        steps,
+        [
+            Build(b.clone()),
+            Start(b.clone()),
+            Admit(b.clone()),
+            Confirm(b.clone()),
+            Retire(a.clone())
+        ]
+    );
+    assert_eq!(in_place(&sim), Some(a), "never replaced");
+}
+
+#[test]
+fn release_is_not_blamed_for_a_database_it_did_not_touch() {
+    let sim = Sim::new();
+    let (a, b) = (sha("a"), sha("b"));
+    sim.world().same_in_place.extend([a.clone(), b.clone()]);
+    let engine = engine(&sim);
+    settle(&engine, &sim, &a);
+    sim.world().in_place_down = true;
+
+    let outcome = engine.deploy(&b).unwrap();
+    assert_eq!(
+        outcome,
+        Outcome::Stalled {
+            sha: b.clone(),
+            live: Some(a)
+        }
+    );
+    assert_eq!(sim.world().verdicts.get(&b), None);
+    assert_eq!(running(&sim), [sha("a")], "nothing started against it");
 }
 
 #[test]

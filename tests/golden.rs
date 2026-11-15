@@ -14,7 +14,7 @@ use std::path::Path;
 
 use funade::compile::{Source, compile};
 use funade::model::Sha;
-use funade::release::{CompileError, Target};
+use funade::release::{CompileError, Rollout, Target};
 use serde_json::{Value, json};
 
 fn target() -> Target {
@@ -131,6 +131,38 @@ fn routing_to_a_service_that_cannot_take_traffic_is_refused() {
 }
 
 #[test]
+fn service_that_others_wait_on_to_finish_is_a_job() {
+    let mut compose = app();
+    compose["services"]["migrate"] = json!({"image": "busybox", "expose": ["80"]});
+    compose["services"]["web"]["depends_on"] = json!({"migrate": {"condition": "service_completed_successfully"}, "db": {"condition": "service_started"}});
+    let source = Source {
+        compose: &compose,
+        caddyfile: Some("import funade/web.caddy"),
+    };
+    let release = compile(target(), &source).unwrap().release;
+    let rollout = |name: &str| {
+        release
+            .services
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap()
+            .rollout
+    };
+    assert_eq!(rollout("migrate"), Rollout::Job);
+    assert_eq!(rollout("db"), Rollout::InPlace);
+    assert_eq!(rollout("web"), Rollout::Beside);
+
+    let routed_job = Source {
+        compose: &compose,
+        caddyfile: Some("import funade/migrate.caddy"),
+    };
+    assert!(matches!(
+        compile(target(), &routed_job),
+        Err(CompileError::NotRoutable { .. })
+    ));
+}
+
+#[test]
 fn imports_that_are_not_funade_snippets_are_ignored() {
     let caddyfile = "import sites/*.caddy\n# import funade/api.caddy\nimport funade/web.caddy\n";
     assert_eq!(compile_with(app(), caddyfile), Ok(()));
@@ -140,6 +172,29 @@ fn imports_that_are_not_funade_snippets_are_ignored() {
 fn custom_networks_are_refused_for_now() {
     let mut compose = app();
     compose["networks"] = json!({"default": {"name": "shop-prod_default"}, "backend": {}});
-    let error = compile_with(compose, "").unwrap_err();
+    let error = compile_with(compose, "import funade/web.caddy").unwrap_err();
+    assert!(matches!(error, CompileError::Unsupported(_)), "{error}");
+    assert!(error.to_string().contains("backend"), "{error}");
+}
+
+#[test]
+fn app_where_nothing_takes_traffic_is_refused_for_now() {
+    let error = compile_with(app(), "# no imports").unwrap_err();
+    assert!(matches!(error, CompileError::Unsupported(_)), "{error}");
+    let no_caddyfile = Source {
+        compose: &app(),
+        caddyfile: None,
+    };
+    assert!(matches!(
+        compile(target(), &no_caddyfile),
+        Err(CompileError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn in_place_service_that_depends_on_a_routed_one_is_refused() {
+    let mut compose = app();
+    compose["services"]["worker"]["depends_on"] = json!({"web": {"condition": "service_started"}});
+    let error = compile_with(compose, "import funade/web.caddy").unwrap_err();
     assert!(matches!(error, CompileError::Unsupported(_)), "{error}");
 }

@@ -88,7 +88,7 @@ fn successful_deploy_and_status_read_as_documented() {
         })
     );
 
-    let status = contract::status(&a, &engine.observe().unwrap(), sim.now(), &POLICY);
+    let status = contract::status(&a, &engine.observe(&a).unwrap(), sim.now(), &POLICY);
     assert_eq!(
         serde_json::to_value(&status).unwrap(),
         json!({
@@ -97,6 +97,7 @@ fn successful_deploy_and_status_read_as_documented() {
             "live": "a",
             "settled": false,
             "pending": null,
+            "in_place": "passing",
             "releases": [{"sha": "a", "role": "live", "health": "passing", "verdict": null}],
             "next": [],
         })

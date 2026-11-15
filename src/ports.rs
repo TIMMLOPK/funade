@@ -9,9 +9,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::rc::Rc;
 use std::time::Duration;
 
-use crate::model::{Health, Instance, Sha, Time, Verdict};
+use crate::model::{Health, InPlace, Instance, Jobs, Sha, Time, Verdict};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PortError {
@@ -39,15 +40,57 @@ pub type Result<T> = std::result::Result<T, PortError>;
 
 /// Builds and runs releases.
 ///
+/// A release has two halves. Its routed services start beside the old copy
+/// and are what `start`, `stop` and `running` are about. Its in-place
+/// services cannot run twice, so a stage has one set of them, and `replace`
+/// swaps that set for a release's.
+///
 /// The one guarantee an adapter must give: `start` never disturbs a release
 /// that is already running.
 pub trait Runtime {
     fn build(&self, sha: &Sha) -> Result<()>;
     fn built(&self) -> Result<BTreeSet<Sha>>;
     fn start(&self, sha: &Sha) -> Result<()>;
-    /// Stop and remove a release's instances. Its build is kept.
+    /// Stop and remove a release's routed services. Its build is kept.
     fn stop(&self, sha: &Sha) -> Result<()>;
     fn running(&self) -> Result<BTreeMap<Sha, Instance>>;
+    /// Make the in-place services this release's. A service the release
+    /// does not change is left running.
+    fn replace(&self, sha: &Sha, jobs: Jobs) -> Result<()>;
+    /// The in-place services as they are, and which of `releases` they match.
+    fn in_place(&self, releases: &BTreeSet<Sha>) -> Result<InPlace>;
+}
+
+/// One adapter can serve several ports, as Docker does for `Runtime` and
+/// `Probe`, by being shared.
+impl<T: Runtime + ?Sized> Runtime for Rc<T> {
+    fn build(&self, sha: &Sha) -> Result<()> {
+        (**self).build(sha)
+    }
+    fn built(&self) -> Result<BTreeSet<Sha>> {
+        (**self).built()
+    }
+    fn start(&self, sha: &Sha) -> Result<()> {
+        (**self).start(sha)
+    }
+    fn stop(&self, sha: &Sha) -> Result<()> {
+        (**self).stop(sha)
+    }
+    fn running(&self) -> Result<BTreeMap<Sha, Instance>> {
+        (**self).running()
+    }
+    fn replace(&self, sha: &Sha, jobs: Jobs) -> Result<()> {
+        (**self).replace(sha, jobs)
+    }
+    fn in_place(&self, releases: &BTreeSet<Sha>) -> Result<InPlace> {
+        (**self).in_place(releases)
+    }
+}
+
+impl<T: Probe + ?Sized> Probe for Rc<T> {
+    fn health(&self, sha: &Sha) -> Health {
+        (**self).health(sha)
+    }
 }
 
 /// Decides which release takes traffic.

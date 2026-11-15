@@ -1,6 +1,8 @@
 //! The loop around [`next`]: look, decide, take one step.
 
-use crate::model::{Action, Policy, Reason, Seen, Sha, Verdict};
+use std::collections::BTreeSet;
+
+use crate::model::{Action, Jobs, Policy, Reason, Seen, Sha, Verdict};
 use crate::ports::{PortError, Ports, Result};
 use crate::reconcile::next;
 
@@ -34,24 +36,34 @@ impl Engine {
         &self.policy
     }
 
-    pub fn observe(&self) -> Result<Seen> {
+    pub fn observe(&self, want: &Sha) -> Result<Seen> {
         let instances = self.ports.runtime.running()?;
         let health = instances
             .keys()
             .map(|sha| (sha.clone(), self.ports.probe.health(sha)))
             .collect();
+        let routed = self.ports.router.routed()?;
+        // The releases the loop can act on: the wanted one, the live one and
+        // whatever is running.
+        let relevant: BTreeSet<Sha> = instances
+            .keys()
+            .chain(&routed)
+            .chain([want])
+            .cloned()
+            .collect();
         Ok(Seen {
             built: self.ports.runtime.built()?,
+            in_place: self.ports.runtime.in_place(&relevant)?,
             instances,
             health,
-            routed: self.ports.router.routed()?,
+            routed,
             verdicts: self.ports.ledger.verdicts()?,
         })
     }
 
     /// Look once and take one step. This is the daemon's whole job.
     pub fn step(&self, want: &Sha) -> Result<Action> {
-        let seen = self.observe()?;
+        let seen = self.observe(want)?;
         let action = next(want, &seen, self.ports.clock.now(), &self.policy);
         self.apply(&action)?;
         Ok(action)
@@ -67,7 +79,13 @@ impl Engine {
         match action {
             Action::Build(sha) => self.blame(sha, Reason::BuildFailed, runtime.build(sha)),
             Action::Start(sha) => self.blame(sha, Reason::StartFailed, runtime.start(sha)),
-            Action::Admit(sha) => router.route(sha),
+            // Putting back a release that passed is not a trial of it.
+            Action::Replace(sha, Jobs::Skip) => runtime.replace(sha, Jobs::Skip),
+            Action::Replace(sha, Jobs::Run) => {
+                self.blame(sha, Reason::StartFailed, runtime.replace(sha, Jobs::Run))
+            }
+            // A proxy config the proxy refuses is the release's doing.
+            Action::Admit(sha) => self.blame(sha, Reason::StartFailed, router.route(sha)),
             Action::Confirm(sha) => ledger.record(sha, Verdict::Passed),
             Action::Reject(sha, reason) => ledger.record(sha, Verdict::Failed(*reason)),
             Action::Retire(sha) | Action::Evict(sha) => runtime.stop(sha),
@@ -95,7 +113,7 @@ impl Engine {
         let patience = self.policy.gate_timeout + self.policy.soak;
         let mut idle_since = None;
         loop {
-            let seen = self.observe()?;
+            let seen = self.observe(want)?;
             let now = clock.now();
             let action = next(want, &seen, now, &self.policy);
             let live = seen.routed.clone();

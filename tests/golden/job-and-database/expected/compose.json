@@ -6,12 +6,15 @@
     }
   },
   "services": {
-    "cache": {
+    "db": {
       "command": [
         "sh",
         "-c",
         "while true; do sleep 30; done"
       ],
+      "environment": {
+        "DB_PASSWORD": "${DB_PASSWORD}"
+      },
       "image": "busybox:1.36",
       "labels": {
         "funade.app": "shop",
@@ -22,86 +25,96 @@
       },
       "volumes": [
         {
-          "source": "cache-data",
+          "source": "db-data",
           "target": "/data",
           "type": "volume",
           "volume": {}
-        },
-        {
-          "bind": {
-            "create_host_path": true
-          },
-          "read_only": true,
-          "source": "/var/lib/funade/shop/prod/src/seed",
-          "target": "/seed",
-          "type": "bind"
         }
       ]
     },
-    "web": {
+    "migrate": {
       "build": {
         "args": {
-          "HEALTHY": "${HEALTHY:-yes}",
           "VERSION": "${VERSION:-dev}"
         },
-        "context": "/var/lib/funade/shop/prod/src",
-        "dockerfile": "Dockerfile"
-      },
-      "depends_on": {
-        "cache": {
-          "condition": "service_started",
-          "required": true
-        }
-      },
-      "env_file": [
-        {
-          "path": "/var/lib/funade/shop/prod/src/.env.web",
-          "required": false
-        }
-      ],
-      "environment": {
-        "API_KEY": "${API_KEY}",
-        "MODE": "production"
-      },
-      "healthcheck": {
-        "interval": "2s",
-        "test": [
-          "CMD",
-          "wget",
-          "-qO-",
-          "http://localhost:3000/healthz"
-        ]
-      },
-      "image": "shop-web:3f9a1c0d2b4e5f60718293a4b5c6d7e8f9012345",
-      "labels": {
-        "funade.app": "shop",
-        "funade.stage": "prod"
-      },
-      "networks": {
-        "default": null
-      },
-      "ports": [
-        {
-          "mode": "ingress",
-          "protocol": "tcp",
-          "published": "13000",
-          "target": 3000
-        }
-      ],
-      "restart": "unless-stopped"
-    },
-    "worker": {
-      "build": {
         "context": "/var/lib/funade/shop/prod/src",
         "dockerfile": "Dockerfile"
       },
       "command": [
         "sh",
         "-c",
-        "while true; do sleep 30; done"
+        "echo migrating to `cat /www/index.html` >> /data/log; exit ${MIGRATE_EXIT:-0}"
       ],
-      "environment": [
-        "API_KEY=${API_KEY}"
+      "depends_on": {
+        "db": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "image": "shop-migrate:3f9a1c0d2b4e5f60718293a4b5c6d7e8f9012345",
+      "labels": {
+        "funade.app": "shop",
+        "funade.job": "true",
+        "funade.stage": "prod"
+      },
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "source": "db-data",
+          "target": "/data",
+          "type": "volume",
+          "volume": {}
+        }
+      ]
+    },
+    "web": {
+      "build": {
+        "args": {
+          "VERSION": "${VERSION:-dev}"
+        },
+        "context": "/var/lib/funade/shop/prod/src",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_started",
+          "required": true
+        },
+        "migrate": {
+          "condition": "service_completed_successfully",
+          "required": true
+        }
+      },
+      "environment": {
+        "API_KEY": "${API_KEY}"
+      },
+      "expose": [
+        "3000"
+      ],
+      "image": "shop-web:3f9a1c0d2b4e5f60718293a4b5c6d7e8f9012345",
+      "labels": {
+        "funade.app": "shop",
+        "funade.release": "3f9a1c0d2b4e5f60718293a4b5c6d7e8f9012345",
+        "funade.stage": "prod"
+      },
+      "networks": {
+        "default": null
+      }
+    },
+    "worker": {
+      "build": {
+        "args": {
+          "VERSION": "${VERSION:-dev}"
+        },
+        "context": "/var/lib/funade/shop/prod/src",
+        "dockerfile": "Dockerfile"
+      },
+      "command": [
+        "sh",
+        "-c",
+        "${WORKER_CMD:-while true; do sleep 30; done}"
       ],
       "image": "shop-worker:3f9a1c0d2b4e5f60718293a4b5c6d7e8f9012345",
       "labels": {
@@ -110,13 +123,14 @@
       },
       "networks": {
         "default": null
-      }
+      },
+      "restart": "unless-stopped"
     }
   },
   "volumes": {
-    "cache-data": {
+    "db-data": {
       "external": true,
-      "name": "shop-prod_cache-data"
+      "name": "shop-prod_db-data"
     }
   }
 }

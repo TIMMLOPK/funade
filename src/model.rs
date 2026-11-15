@@ -70,6 +70,55 @@ pub struct Instance {
     pub state: RunState,
 }
 
+/// Whether a release's jobs, such as migrations, run when its in-place
+/// services are put in.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Jobs {
+    /// A release that has not passed yet: its jobs are part of the rollout.
+    Run,
+    /// A release that passed before: an old migration must not run against
+    /// a newer schema.
+    Skip,
+}
+
+/// How far a release's jobs have got.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum JobState {
+    Running,
+    Done,
+    Failed,
+}
+
+/// The services of a stage that cannot run twice: workers, databases, jobs.
+/// There is one set per stage, replaced in place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InPlace {
+    /// The releases, of those asked about, that would leave these services
+    /// exactly as they are. Several match when a deploy did not touch them.
+    pub matches: BTreeSet<Sha>,
+    /// The releases, of those asked about, whose jobs are the ones that ran
+    /// last, and how they ended. A release with no jobs is always `Done`.
+    pub jobs: BTreeMap<Sha, JobState>,
+    /// When the youngest of them started.
+    pub started: Time,
+    /// `Exited` when a long-running one has stopped or is in a restart loop.
+    pub state: RunState,
+    pub health: Health,
+}
+
+impl Default for InPlace {
+    /// A stage with no in-place services yet.
+    fn default() -> Self {
+        InPlace {
+            matches: BTreeSet::new(),
+            jobs: BTreeMap::new(),
+            started: Time(0),
+            state: RunState::Running,
+            health: Health::Unknown,
+        }
+    }
+}
+
 /// Why a release failed.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -140,6 +189,7 @@ pub struct Seen {
     /// The release traffic goes to.
     pub routed: Option<Sha>,
     pub verdicts: BTreeMap<Sha, Verdict>,
+    pub in_place: InPlace,
 }
 
 impl Seen {
@@ -167,6 +217,34 @@ impl Seen {
             && self.health(sha) == Health::Passing
     }
 
+    /// The in-place services are this release's. For a release that has not
+    /// passed, that includes its jobs having been started; a release that
+    /// passed before never runs its jobs again.
+    pub fn in_place_is(&self, sha: &Sha) -> bool {
+        let services = &self.in_place;
+        services.matches.contains(sha) && (self.passed(sha) || services.jobs.contains_key(sha))
+    }
+
+    /// The in-place services are this release's, and they are working.
+    pub fn in_place_ready(&self, sha: &Sha) -> bool {
+        let services = &self.in_place;
+        self.in_place_is(sha)
+            && services.state == RunState::Running
+            && services.health == Health::Passing
+            && (self.passed(sha) || services.jobs.get(sha) == Some(&JobState::Done))
+    }
+
+    /// This release is the one that changed the in-place services: they are
+    /// its own, and no release that passed would leave them, jobs included,
+    /// exactly as they are. Only then is it to blame when they fail.
+    pub fn changed_in_place(&self, sha: &Sha) -> bool {
+        let services = &self.in_place;
+        self.in_place_is(sha)
+            && !services.matches.iter().any(|other| {
+                other != sha && self.passed(other) && services.jobs.contains_key(other)
+            })
+    }
+
     pub fn role(&self, sha: &Sha) -> Option<Role> {
         if self.routed.as_ref() == Some(sha) {
             return Some(Role::Live);
@@ -185,7 +263,10 @@ impl Seen {
 pub enum Action {
     /// Build the release.
     Build(Sha),
-    /// Start the release beside whatever is running. It takes no traffic yet.
+    /// Replace the in-place services with this release's.
+    Replace(Sha, Jobs),
+    /// Start the release's routed services beside whatever is running. They
+    /// take no traffic yet.
     Start(Sha),
     /// Send traffic to the release.
     Admit(Sha),
@@ -204,6 +285,7 @@ impl Action {
     pub fn verb(&self) -> &'static str {
         match self {
             Action::Build(_) => "build",
+            Action::Replace(..) => "replace",
             Action::Start(_) => "start",
             Action::Admit(_) => "admit",
             Action::Confirm(_) => "confirm",

@@ -9,6 +9,7 @@ pub mod cli;
 pub mod compile;
 pub mod contract;
 pub mod engine;
+pub mod host;
 pub mod model;
 pub mod ports;
 pub mod reconcile;

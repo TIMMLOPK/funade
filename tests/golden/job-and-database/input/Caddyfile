@@ -1,0 +1,3 @@
+shop.example.com {
+	import funade/web.caddy
+}

@@ -1,0 +1,114 @@
+{
+  "name": "shop-prod",
+  "networks": {
+    "default": {
+      "name": "shop-prod_default"
+    }
+  },
+  "services": {
+    "db": {
+      "command": [
+        "sh",
+        "-c",
+        "while true; do sleep 30; done"
+      ],
+      "environment": {
+        "DB_PASSWORD": "${DB_PASSWORD}"
+      },
+      "image": "busybox:1.36",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "source": "db-data",
+          "target": "/data",
+          "type": "volume",
+          "volume": {}
+        }
+      ]
+    },
+    "migrate": {
+      "build": {
+        "args": {
+          "VERSION": "${VERSION:-dev}"
+        },
+        "context": "/var/lib/funade/shop/prod/src",
+        "dockerfile": "Dockerfile"
+      },
+      "command": [
+        "sh",
+        "-c",
+        "echo migrating to `cat /www/index.html` \u003e\u003e /data/log; exit ${MIGRATE_EXIT:-0}"
+      ],
+      "depends_on": {
+        "db": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "source": "db-data",
+          "target": "/data",
+          "type": "volume",
+          "volume": {}
+        }
+      ]
+    },
+    "web": {
+      "build": {
+        "args": {
+          "VERSION": "${VERSION:-dev}"
+        },
+        "context": "/var/lib/funade/shop/prod/src",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_started",
+          "required": true
+        },
+        "migrate": {
+          "condition": "service_completed_successfully",
+          "required": true
+        }
+      },
+      "environment": {
+        "API_KEY": "${API_KEY}"
+      },
+      "expose": [
+        "3000"
+      ],
+      "networks": {
+        "default": null
+      }
+    },
+    "worker": {
+      "build": {
+        "args": {
+          "VERSION": "${VERSION:-dev}"
+        },
+        "context": "/var/lib/funade/shop/prod/src",
+        "dockerfile": "Dockerfile"
+      },
+      "command": [
+        "sh",
+        "-c",
+        "${WORKER_CMD:-while true; do sleep 30; done}"
+      ],
+      "networks": {
+        "default": null
+      },
+      "restart": "unless-stopped"
+    }
+  },
+  "volumes": {
+    "db-data": {
+      "name": "shop-prod_db-data"
+    }
+  }
+}

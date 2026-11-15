@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::model::{Health, Instance, RunState, Sha, Time, Verdict};
+use crate::model::{Health, InPlace, Instance, JobState, Jobs, RunState, Sha, Time, Verdict};
 use crate::ports::{Clock, Ledger, PortError, Ports, Probe, Result, Router, Runtime};
 
 /// How long a release takes to answer its first health check.
@@ -26,6 +26,20 @@ pub enum Behaviour {
     BreaksAfter(Duration),
     BuildFails,
     StartFails,
+    /// Its in-place services restart in a loop once booted.
+    WorkerCrashes,
+    /// Its in-place services run but never report healthy.
+    WorkerHangs,
+    /// Its migration job exits with an error.
+    JobFails,
+}
+
+/// The in-place services as last replaced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Applied {
+    /// The release they were replaced with.
+    pub by: Sha,
+    pub started: Time,
 }
 
 #[derive(Clone, Debug)]
@@ -39,6 +53,14 @@ pub struct World {
     pub verdicts: BTreeMap<Sha, Verdict>,
     /// When set, every runtime call fails as unreachable.
     pub runtime_down: bool,
+    pub in_place: Option<Applied>,
+    /// Releases whose in-place services are identical to one another.
+    /// Every other release has in-place services of its own.
+    pub same_in_place: BTreeSet<Sha>,
+    /// When set, the in-place services fail whatever release they belong to.
+    pub in_place_down: bool,
+    /// The releases whose jobs ran, in order.
+    pub jobs_run: Vec<Sha>,
 }
 
 impl World {
@@ -60,6 +82,11 @@ impl World {
         } else {
             instance.state
         }
+    }
+
+    /// What tells one release's in-place services from another's.
+    fn definition<'a>(&self, sha: &'a Sha) -> Option<&'a Sha> {
+        (!self.same_in_place.contains(sha)).then_some(sha)
     }
 
     fn up(&self) -> Result<()> {
@@ -84,6 +111,10 @@ impl Sim {
             routed: None,
             verdicts: BTreeMap::new(),
             runtime_down: false,
+            in_place: None,
+            same_in_place: BTreeSet::new(),
+            in_place_down: false,
+            jobs_run: Vec::new(),
         })))
     }
 
@@ -163,6 +194,66 @@ impl Runtime for Sim {
                 (sha.clone(), Instance { state, ..*instance })
             })
             .collect())
+    }
+
+    fn replace(&self, sha: &Sha, jobs: Jobs) -> Result<()> {
+        let mut world = self.world();
+        world.up()?;
+        if jobs == Jobs::Run {
+            world.jobs_run.push(sha.clone());
+        }
+        world.in_place = Some(Applied {
+            by: sha.clone(),
+            started: world.now,
+        });
+        Ok(())
+    }
+
+    fn in_place(&self, releases: &BTreeSet<Sha>) -> Result<InPlace> {
+        let world = self.world();
+        world.up()?;
+        let Some(applied) = &world.in_place else {
+            return Ok(InPlace::default());
+        };
+        let age = Duration::from_secs(world.now.0.saturating_sub(applied.started.0));
+        let behaviour = world.behaviour(&applied.by);
+        let crashed = behaviour == Behaviour::WorkerCrashes && age >= BOOT;
+        let health = if crashed || world.in_place_down {
+            Health::Failing
+        } else if age < BOOT || behaviour == Behaviour::WorkerHangs {
+            Health::Unknown
+        } else {
+            Health::Passing
+        };
+        Ok(InPlace {
+            matches: releases
+                .iter()
+                .filter(|sha| world.definition(sha) == world.definition(&applied.by))
+                .cloned()
+                .collect(),
+            jobs: match world.jobs_run.last() {
+                None => BTreeMap::new(),
+                Some(last) => {
+                    let state = if world.behaviour(last) == Behaviour::JobFails {
+                        JobState::Failed
+                    } else {
+                        JobState::Done
+                    };
+                    releases
+                        .iter()
+                        .filter(|sha| world.definition(sha) == world.definition(last))
+                        .map(|sha| (sha.clone(), state))
+                        .collect()
+                }
+            },
+            started: applied.started,
+            state: if crashed {
+                RunState::Exited
+            } else {
+                RunState::Running
+            },
+            health,
+        })
     }
 }
 

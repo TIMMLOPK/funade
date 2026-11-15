@@ -6,7 +6,7 @@
 use serde::Serialize;
 
 use crate::engine::Outcome;
-use crate::model::{Health, Policy, Reason, Role, Seen, Sha, Time, Verdict};
+use crate::model::{Health, Policy, Reason, Role, RunState, Seen, Sha, Time, Verdict};
 use crate::ports::PortError;
 use crate::reconcile::next;
 use crate::release::CompileError;
@@ -98,7 +98,7 @@ impl Failure {
                 hint(logs("--errors"), "see what broke after it took traffic"),
                 status("confirm traffic went back to the previous release"),
             ],
-            Code::Stalled => vec![status("see which release is unhealthy")],
+            Code::Stalled => vec![status("see which release or in-place service is unhealthy")],
             Code::Unavailable => vec![status("check again once Docker and the proxy are up")],
             Code::Invalid => vec![hint(
                 "funade plan".into(),
@@ -205,6 +205,9 @@ pub struct Status {
     pub settled: bool,
     /// The engine's next step, when it has one.
     pub pending: Option<&'static str>,
+    /// The health of the services that are replaced in place: workers,
+    /// databases and jobs.
+    pub in_place: Health,
     pub releases: Vec<Release>,
 }
 
@@ -251,6 +254,10 @@ pub fn status(want: &Sha, seen: &Seen, now: Time, policy: &Policy) -> Reply<Stat
             want: want.clone(),
             live,
             pending,
+            in_place: match seen.in_place.state {
+                RunState::Running => seen.in_place.health,
+                RunState::Exited => Health::Failing,
+            },
             releases,
         },
         next,

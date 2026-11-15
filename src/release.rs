@@ -55,6 +55,9 @@ pub enum Rollout {
     Beside,
     /// The old copy is replaced. Left alone when nothing about it changed.
     InPlace,
+    /// Runs to completion each time a new release goes in: a migration.
+    /// Skipped when a release that already passed is put back.
+    Job,
 }
 
 /// What a runtime adapter reports about a service, before any decision.
@@ -65,6 +68,8 @@ pub struct Facts {
     pub ports: Vec<u16>,
     /// Whether it keeps data that a second copy would share.
     pub keeps_data: bool,
+    /// Whether another service waits for it to finish before starting.
+    pub runs_to_completion: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,8 +88,18 @@ pub struct Release {
 }
 
 impl Release {
-    pub fn rolling(&self, rollout: Rollout) -> impl Iterator<Item = &Service> {
-        self.services.iter().filter(move |s| s.rollout == rollout)
+    /// The services that start beside the old copy and take traffic.
+    pub fn routed(&self) -> impl Iterator<Item = &Service> {
+        self.services
+            .iter()
+            .filter(|s| s.rollout == Rollout::Beside)
+    }
+
+    /// The services a stage has one set of: replaced in place, jobs included.
+    pub fn in_place(&self) -> impl Iterator<Item = &Service> {
+        self.services
+            .iter()
+            .filter(|s| s.rollout != Rollout::Beside)
     }
 }
 
@@ -107,9 +122,10 @@ pub struct Emitted {
 /// Decide each service's rollout.
 ///
 /// A service rolls out beside its old copy exactly when the proxy routes to
-/// it. Everything else is replaced in place: a worker would process jobs
+/// it. Everything else is replaced in place: a worker would process work
 /// twice, a database cannot share its files, and a service other services
-/// call by name would be reachable before it is healthy.
+/// call by name would be reachable before it is healthy. A service that
+/// others wait on to finish is a job.
 pub fn classify(
     target: Target,
     facts: Vec<Facts>,
@@ -120,7 +136,9 @@ pub fn classify(
         let Some(facts) = known.get(name.as_str()) else {
             return Err(CompileError::UnknownService(name.clone()));
         };
-        let problem = if facts.ports.is_empty() {
+        let problem = if facts.runs_to_completion {
+            "other services wait for it to finish, so it is a job and not a server"
+        } else if facts.ports.is_empty() {
             "it declares no port to send traffic to"
         } else if facts.keeps_data {
             "it has a volume, so two copies cannot run side by side"
@@ -132,6 +150,13 @@ pub fn classify(
             problem,
         });
     }
+    if routed.is_empty() {
+        return Err(CompileError::Unsupported(
+            "an app where nothing takes traffic; the Caddyfile must import \
+             `funade/<service>.caddy` for at least one service"
+                .into(),
+        ));
+    }
     let mut services: Vec<Service> = facts
         .iter()
         .map(|facts| {
@@ -140,6 +165,8 @@ pub fn classify(
                 name: facts.name.clone(),
                 rollout: if is_routed {
                     Rollout::Beside
+                } else if facts.runs_to_completion {
+                    Rollout::Job
                 } else {
                     Rollout::InPlace
                 },

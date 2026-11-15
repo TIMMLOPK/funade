@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use crate::adapters::{caddy, docker};
-use crate::release::{CompileError, File, Release, Rollout, Target, classify};
+use crate::release::{CompileError, File, Release, Target, classify};
 
 pub const RUN_FILE: &str = "RUN.md";
 
@@ -33,7 +33,7 @@ pub fn compile(target: Target, source: &Source) -> Result<Compiled, CompileError
 
     let runtime = docker::emit(source.compose, &release)?;
     let upstreams: BTreeMap<String, String> = release
-        .rolling(Rollout::Beside)
+        .routed()
         .filter_map(|s| Some((s.name.clone(), s.port?)))
         .map(|(name, port)| {
             let address = docker::address(&release.target, &name, port);

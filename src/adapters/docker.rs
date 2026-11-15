@@ -8,11 +8,27 @@
 //! a lasting one for the services replaced in place, and one per release for
 //! the services that roll out beside their old copy.
 
+mod runtime;
+
+use std::collections::BTreeSet;
+
 use serde_json::{Map, Value, json};
 
-use crate::release::{CompileError, Emitted, Facts, File, Release, Rollout, Target};
+pub use runtime::Docker;
+
+use crate::release::{CompileError, Emitted, Facts, File, Release, Rollout, Service, Target};
 
 pub const COMPOSE_FILE: &str = "compose.json";
+
+/// On every container: which app and stage it belongs to.
+pub const APP_LABEL: &str = "funade.app";
+pub const STAGE_LABEL: &str = "funade.stage";
+/// On routed services only: the release the container belongs to.
+pub const RELEASE_LABEL: &str = "funade.release";
+/// On jobs only.
+pub const JOB_LABEL: &str = "funade.job";
+
+const COMPLETED: &str = "service_completed_successfully";
 
 /// The project that holds the services replaced in place. It outlives releases.
 pub fn lasting_project(target: &Target) -> String {
@@ -35,13 +51,24 @@ pub fn address(target: &Target, service: &str, port: u16) -> String {
 }
 
 pub fn facts(config: &Value) -> Result<Vec<Facts>, CompileError> {
-    services(config)?
+    let services = services(config)?;
+    // Compose's own way of saying "this one is a job": something depends on
+    // it with `condition: service_completed_successfully`.
+    let awaited: BTreeSet<&str> = services
+        .values()
+        .filter_map(|service| service.get("depends_on")?.as_object())
+        .flatten()
+        .filter(|(_, on)| on.get("condition").and_then(Value::as_str) == Some(COMPLETED))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    services
         .iter()
         .map(|(name, service)| {
             Ok(Facts {
                 name: name.clone(),
                 ports: ports(name, service)?,
                 keeps_data: list(service, "volumes").any(keeps_data),
+                runs_to_completion: awaited.contains(name.as_str()),
             })
         })
         .collect()
@@ -100,17 +127,40 @@ pub fn emit(config: &Value, release: &Release) -> Result<Emitted, CompileError> 
         }
     }
 
-    let up = |project: String, flags: &str, rollout| {
-        let names: Vec<&str> = release.rolling(rollout).map(|s| s.name.as_str()).collect();
-        (!names.is_empty()).then(|| {
+    // Starting an in-place service starts what it depends on, in the lasting
+    // project. A routed service must never end up there.
+    let routed = names(release.routed());
+    for service in release.in_place() {
+        let on = all[&service.name]
+            .get("depends_on")
+            .and_then(Value::as_object);
+        if let Some(dep) = on
+            .into_iter()
+            .flatten()
+            .map(|(d, _)| d)
+            .find(|d| routed.contains(&d.as_str()))
+        {
+            return Err(CompileError::Unsupported(format!(
+                "`{}` depends on `{dep}`, which takes traffic and is replaced on a different schedule",
+                service.name
+            )));
+        }
+    }
+
+    let up = |project: String, flags: &str, services: Vec<&str>| {
+        (!services.is_empty()).then(|| {
             format!(
                 "docker compose -p {project} -f {COMPOSE_FILE} up -d{flags} {}",
-                names.join(" ")
+                services.join(" ")
             )
         })
     };
-    by_hand.extend(up(lasting_project(target), "", Rollout::InPlace));
-    by_hand.extend(up(release_project(target), " --no-deps", Rollout::Beside));
+    by_hand.extend(up(lasting_project(target), "", names(release.in_place())));
+    by_hand.extend(up(
+        release_project(target),
+        " --no-deps",
+        names(release.routed()),
+    ));
 
     let mut contents = serde_json::to_string_pretty(&file).expect("JSON values serialise");
     contents.push('\n');
@@ -121,6 +171,40 @@ pub fn emit(config: &Value, release: &Release) -> Result<Emitted, CompileError> 
         }],
         by_hand,
     })
+}
+
+/// The services of an emitted Compose file, by how they roll out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Halves {
+    pub routed: Vec<String>,
+    pub in_place: Vec<String>,
+    pub jobs: Vec<String>,
+    /// The volumes the file expects to exist.
+    pub volumes: Vec<String>,
+}
+
+/// Read back what `emit` decided. The file is the only record of it.
+pub fn halves(file: &Value) -> Result<Halves, CompileError> {
+    let mut halves = Halves::default();
+    for (name, service) in services(file)? {
+        let has = |label: &str| service.pointer(&format!("/labels/{label}")).is_some();
+        let half = if has(RELEASE_LABEL) {
+            &mut halves.routed
+        } else if has(JOB_LABEL) {
+            &mut halves.jobs
+        } else {
+            &mut halves.in_place
+        };
+        half.push(name.clone());
+    }
+    let volumes = file.get("volumes").and_then(Value::as_object);
+    for volume in volumes.into_iter().flatten().map(|(_, v)| v) {
+        let name = volume.get("name").and_then(Value::as_str);
+        halves
+            .volumes
+            .push(name.ok_or_else(not_compose)?.to_owned());
+    }
+    Ok(halves)
 }
 
 /// The variables the file leaves for the environment to fill in, sorted.
@@ -142,6 +226,10 @@ pub fn variables(config: &Value) -> Vec<String> {
     names
 }
 
+fn names<'a>(services: impl Iterator<Item = &'a Service>) -> Vec<&'a str> {
+    services.map(|s| s.name.as_str()).collect()
+}
+
 fn label(
     service: &mut Map<String, Value>,
     target: &Target,
@@ -149,14 +237,16 @@ fn label(
 ) -> Result<(), CompileError> {
     let labels = service.entry("labels").or_insert_with(|| json!({}));
     let labels = labels.as_object_mut().ok_or_else(not_compose)?;
-    labels.insert("funade.app".into(), target.app().into());
-    labels.insert("funade.stage".into(), target.stage().into());
+    labels.insert(APP_LABEL.into(), target.app().into());
+    labels.insert(STAGE_LABEL.into(), target.stage().into());
     // Compose recreates a container when its definition changes. A service
     // replaced in place carries no release label, so a deploy that does not
     // touch it leaves it running.
-    if rollout == Rollout::Beside {
-        labels.insert("funade.release".into(), target.sha().as_str().into());
-    }
+    match rollout {
+        Rollout::Beside => labels.insert(RELEASE_LABEL.into(), target.sha().as_str().into()),
+        Rollout::Job => labels.insert(JOB_LABEL.into(), "true".into()),
+        Rollout::InPlace => None,
+    };
     Ok(())
 }
 
