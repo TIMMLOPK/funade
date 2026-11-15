@@ -1,0 +1,13 @@
+//! Funade: agent-first deploys to a server you own.
+//!
+//! The engine is one pure decision function, [`reconcile::next`], called in a
+//! loop by [`engine::Engine`]. It talks to the server only through the traits
+//! in [`ports`], so it never names Docker or Caddy.
+
+pub mod cli;
+pub mod contract;
+pub mod engine;
+pub mod model;
+pub mod ports;
+pub mod reconcile;
+pub mod sim;

@@ -1,0 +1,239 @@
+//! The JSON every command prints.
+//!
+//! Each reply says whether it worked and what to run next. An agent should
+//! never have to guess its next move from an error message.
+
+use serde::Serialize;
+
+use crate::engine::Outcome;
+use crate::model::{Health, Policy, Reason, Role, Seen, Sha, Time, Verdict};
+use crate::ports::PortError;
+use crate::reconcile::next;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Hint {
+    /// A complete Funade command, ready to run.
+    pub cmd: String,
+    pub why: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Reply<T> {
+    pub ok: bool,
+    #[serde(flatten)]
+    pub body: T,
+    pub next: Vec<Hint>,
+}
+
+/// Every way a command can fail.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Code {
+    BuildFailed,
+    StartFailed,
+    HealthFailed,
+    SoakFailed,
+    /// The rollout stopped moving without passing or failing.
+    Stalled,
+    /// Docker or the proxy could not be reached.
+    Unavailable,
+}
+
+impl Code {
+    pub const ALL: [Code; 6] = [
+        Code::BuildFailed,
+        Code::StartFailed,
+        Code::HealthFailed,
+        Code::SoakFailed,
+        Code::Stalled,
+        Code::Unavailable,
+    ];
+}
+
+impl From<Reason> for Code {
+    fn from(reason: Reason) -> Self {
+        match reason {
+            Reason::BuildFailed => Code::BuildFailed,
+            Reason::StartFailed => Code::StartFailed,
+            Reason::HealthFailed => Code::HealthFailed,
+            Reason::SoakFailed => Code::SoakFailed,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Failure {
+    pub code: Code,
+    /// The release the failure is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha: Option<Sha>,
+    /// The release taking traffic now.
+    pub live: Option<Sha>,
+    pub detail: String,
+}
+
+impl Failure {
+    pub fn hints(&self) -> Vec<Hint> {
+        let logs = |flag: &str| match &self.sha {
+            Some(sha) => format!("funade logs --release {sha} {flag}"),
+            None => format!("funade logs {flag}"),
+        };
+        let hint = |cmd: String, why: &str| Hint {
+            cmd,
+            why: why.into(),
+        };
+        let status = |why: &str| hint("funade status".into(), why);
+        match self.code {
+            Code::BuildFailed => vec![hint(logs("--build"), "read the build error")],
+            Code::StartFailed => vec![hint(logs("--errors"), "see why it exited")],
+            Code::HealthFailed => vec![
+                hint(logs("--errors"), "see why the health check never passed"),
+                status("confirm the previous release still takes traffic"),
+            ],
+            Code::SoakFailed => vec![
+                hint(logs("--errors"), "see what broke after it took traffic"),
+                status("confirm traffic went back to the previous release"),
+            ],
+            Code::Stalled => vec![status("see which release is unhealthy")],
+            Code::Unavailable => vec![status("check again once Docker and the proxy are up")],
+        }
+    }
+
+    pub fn reply(self) -> Reply<Failure> {
+        Reply {
+            ok: false,
+            next: self.hints(),
+            body: self,
+        }
+    }
+}
+
+impl From<PortError> for Failure {
+    fn from(error: PortError) -> Self {
+        Failure {
+            code: Code::Unavailable,
+            sha: None,
+            live: None,
+            detail: error.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum Deploy {
+    Live {
+        sha: Sha,
+        /// False while the previous release is still kept running as the fallback.
+        settled: bool,
+    },
+    Failed(Failure),
+}
+
+pub fn deploy(outcome: Outcome) -> Reply<Deploy> {
+    let failure = match outcome {
+        Outcome::Live { sha, settled } => {
+            let next = if settled {
+                vec![]
+            } else {
+                vec![Hint {
+                    cmd: "funade status".into(),
+                    why: "check it settles when the soak window ends".into(),
+                }]
+            };
+            return Reply {
+                ok: true,
+                body: Deploy::Live { sha, settled },
+                next,
+            };
+        }
+        Outcome::Failed { sha, reason, live } => Failure {
+            code: reason.into(),
+            detail: describe(reason).into(),
+            sha: Some(sha),
+            live,
+        },
+        Outcome::Stalled { sha, live } => Failure {
+            code: Code::Stalled,
+            detail: "the rollout stopped moving before the release passed or failed".into(),
+            sha: Some(sha),
+            live,
+        },
+    };
+    Reply {
+        ok: false,
+        next: failure.hints(),
+        body: Deploy::Failed(failure),
+    }
+}
+
+fn describe(reason: Reason) -> &'static str {
+    match reason {
+        Reason::BuildFailed => "the build failed, so nothing was started",
+        Reason::StartFailed => "the release could not start or exited straight away",
+        Reason::HealthFailed => "the release never passed its health check and took no traffic",
+        Reason::SoakFailed => "the release broke after taking traffic",
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Status {
+    /// The commit git asks for.
+    pub want: Sha,
+    /// The release taking traffic.
+    pub live: Option<Sha>,
+    /// True when what is live is what git wants and nothing is left to do.
+    pub settled: bool,
+    /// The engine's next step, when it has one.
+    pub pending: Option<&'static str>,
+    pub releases: Vec<Release>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Release {
+    pub sha: Sha,
+    pub role: Role,
+    pub health: Health,
+    pub verdict: Option<Verdict>,
+}
+
+pub fn status(want: &Sha, seen: &Seen, now: Time, policy: &Policy) -> Reply<Status> {
+    let action = next(want, seen, now, policy);
+    let pending = (action != crate::model::Action::Nothing).then(|| action.verb());
+    let live = seen.routed.clone();
+    let mut shas: Vec<&Sha> = seen.instances.keys().chain(&live).collect();
+    shas.sort();
+    shas.dedup();
+    let releases = shas
+        .into_iter()
+        .filter_map(|sha| {
+            Some(Release {
+                sha: sha.clone(),
+                role: seen.role(sha)?,
+                health: seen.health(sha),
+                verdict: seen.verdict(sha),
+            })
+        })
+        .collect();
+    let next = match seen.verdict(want) {
+        Some(Verdict::Failed(reason)) => Failure {
+            code: reason.into(),
+            sha: Some(want.clone()),
+            live: live.clone(),
+            detail: String::new(),
+        }
+        .hints(),
+        _ => vec![],
+    };
+    Reply {
+        ok: true,
+        body: Status {
+            settled: pending.is_none() && live.as_ref() == Some(want) && seen.passed(want),
+            want: want.clone(),
+            live,
+            pending,
+            releases,
+        },
+        next,
+    }
+}
