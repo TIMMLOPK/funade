@@ -1,0 +1,217 @@
+//! Docker with Compose.
+//!
+//! Compose parses Compose: the input here is the output of
+//! `docker compose -p <app>-<stage> config --no-interpolate --format json`,
+//! so Funade never implements the Compose spec and secrets stay as `${NAME}`.
+//!
+//! The output is one complete Compose file per release, run as two projects:
+//! a lasting one for the services replaced in place, and one per release for
+//! the services that roll out beside their old copy.
+
+use serde_json::{Map, Value, json};
+
+use crate::release::{CompileError, Emitted, Facts, File, Release, Rollout, Target};
+
+pub const COMPOSE_FILE: &str = "compose.json";
+
+/// The project that holds the services replaced in place. It outlives releases.
+pub fn lasting_project(target: &Target) -> String {
+    format!("{}-{}", target.app(), target.stage())
+}
+
+/// The project that holds this release's side-by-side services.
+pub fn release_project(target: &Target) -> String {
+    format!("{}-{}", lasting_project(target), target.sha().short())
+}
+
+/// The network every release of a stage shares with the proxy.
+pub fn network(target: &Target) -> String {
+    format!("funade-{}", lasting_project(target))
+}
+
+/// Where the proxy reaches a side-by-side service of this release.
+pub fn address(target: &Target, service: &str, port: u16) -> String {
+    format!("{}-{service}-1:{port}", release_project(target))
+}
+
+pub fn facts(config: &Value) -> Result<Vec<Facts>, CompileError> {
+    services(config)?
+        .iter()
+        .map(|(name, service)| {
+            Ok(Facts {
+                name: name.clone(),
+                ports: ports(name, service)?,
+                keeps_data: list(service, "volumes").any(keeps_data),
+            })
+        })
+        .collect()
+}
+
+pub fn emit(config: &Value, release: &Release) -> Result<Emitted, CompileError> {
+    let target = &release.target;
+    let mut file = config.as_object().ok_or_else(not_compose)?.clone();
+    let mut by_hand = vec![format!("docker network create {}", network(target))];
+
+    // The project name comes from the command line, so one file serves both projects.
+    file.remove("name");
+
+    if let Some(extra) = networks(&file).find(|name| *name != "default") {
+        return Err(CompileError::Unsupported(format!(
+            "the network `{extra}`; only the default network is handled"
+        )));
+    }
+    file.insert(
+        "networks".into(),
+        json!({"default": {"name": network(target), "external": true}}),
+    );
+
+    // Volumes belong to the stage, not to a release, so no project owns them.
+    if let Some(volumes) = file.get_mut("volumes").and_then(Value::as_object_mut) {
+        for (key, volume) in volumes {
+            let name = match volume.get("name").and_then(Value::as_str) {
+                Some(name) => name.to_owned(),
+                None => format!("{}_{key}", lasting_project(target)),
+            };
+            by_hand.push(format!("docker volume create {name}"));
+            *volume = json!({"name": name, "external": true});
+        }
+    }
+
+    let all = file
+        .get_mut("services")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(not_compose)?;
+    for service in &release.services {
+        let entry = all
+            .get_mut(&service.name)
+            .and_then(Value::as_object_mut)
+            .ok_or_else(not_compose)?;
+        label(entry, target, service.rollout)?;
+        if entry.contains_key("build") {
+            // A rebuild of the same commit gives a different image, so a
+            // release is pinned to the image built for it.
+            let image = format!("{}-{}:{}", target.app(), service.name, target.sha());
+            entry.insert("image".into(), image.into());
+        }
+        if service.rollout == Rollout::Beside {
+            // Either of these would stop a second copy from starting.
+            entry.remove("ports");
+            entry.remove("container_name");
+        }
+    }
+
+    let up = |project: String, flags: &str, rollout| {
+        let names: Vec<&str> = release.rolling(rollout).map(|s| s.name.as_str()).collect();
+        (!names.is_empty()).then(|| {
+            format!(
+                "docker compose -p {project} -f {COMPOSE_FILE} up -d{flags} {}",
+                names.join(" ")
+            )
+        })
+    };
+    by_hand.extend(up(lasting_project(target), "", Rollout::InPlace));
+    by_hand.extend(up(release_project(target), " --no-deps", Rollout::Beside));
+
+    let mut contents = serde_json::to_string_pretty(&file).expect("JSON values serialise");
+    contents.push('\n');
+    Ok(Emitted {
+        files: vec![File {
+            path: COMPOSE_FILE.into(),
+            contents,
+        }],
+        by_hand,
+    })
+}
+
+/// The variables the file leaves for the environment to fill in, sorted.
+pub fn variables(config: &Value) -> Vec<String> {
+    let text = config.to_string();
+    let mut names: Vec<String> = text
+        .match_indices("${")
+        .filter(|(at, _)| !text[..*at].ends_with('$'))
+        .map(|(at, _)| {
+            text[at + 2..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        })
+        .filter(|name: &String| !name.is_empty())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn label(
+    service: &mut Map<String, Value>,
+    target: &Target,
+    rollout: Rollout,
+) -> Result<(), CompileError> {
+    let labels = service.entry("labels").or_insert_with(|| json!({}));
+    let labels = labels.as_object_mut().ok_or_else(not_compose)?;
+    labels.insert("funade.app".into(), target.app().into());
+    labels.insert("funade.stage".into(), target.stage().into());
+    // Compose recreates a container when its definition changes. A service
+    // replaced in place carries no release label, so a deploy that does not
+    // touch it leaves it running.
+    if rollout == Rollout::Beside {
+        labels.insert("funade.release".into(), target.sha().as_str().into());
+    }
+    Ok(())
+}
+
+fn services(config: &Value) -> Result<&Map<String, Value>, CompileError> {
+    config
+        .get("services")
+        .and_then(Value::as_object)
+        .ok_or_else(not_compose)
+}
+
+fn networks(file: &Map<String, Value>) -> impl Iterator<Item = &str> {
+    let declared = file.get("networks").and_then(Value::as_object);
+    declared
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name.as_str())
+}
+
+fn list<'a>(service: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    service
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+/// Published ports first, then ports that are only exposed.
+fn ports(name: &str, service: &Value) -> Result<Vec<u16>, CompileError> {
+    let published = list(service, "ports").map(|port| port.get("target").unwrap_or(port));
+    published
+        .chain(list(service, "expose"))
+        .map(|port| {
+            let number = match port {
+                Value::Number(n) => n.as_u64(),
+                Value::String(s) => s.parse().ok(),
+                _ => None,
+            };
+            number.and_then(|n| u16::try_from(n).ok()).ok_or_else(|| {
+                CompileError::Unsupported(format!("the port `{port}` of service `{name}`"))
+            })
+        })
+        .collect()
+}
+
+/// A named volume or a writable folder of the server. A read-only mount is
+/// configuration, and two copies can share it.
+fn keeps_data(volume: &Value) -> bool {
+    let read_only = volume.get("read_only").and_then(Value::as_bool) == Some(true);
+    match volume.get("type").and_then(Value::as_str) {
+        Some("volume") => true,
+        Some("bind") => !read_only,
+        _ => false,
+    }
+}
+
+fn not_compose() -> CompileError {
+    CompileError::Malformed("the input is not the output of `docker compose config`".into())
+}

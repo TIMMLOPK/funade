@@ -9,6 +9,7 @@ use crate::engine::Outcome;
 use crate::model::{Health, Policy, Reason, Role, Seen, Sha, Time, Verdict};
 use crate::ports::PortError;
 use crate::reconcile::next;
+use crate::release::CompileError;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Hint {
@@ -37,16 +38,19 @@ pub enum Code {
     Stalled,
     /// Docker or the proxy could not be reached.
     Unavailable,
+    /// The repository's files cannot be turned into a release.
+    Invalid,
 }
 
 impl Code {
-    pub const ALL: [Code; 6] = [
+    pub const ALL: [Code; 7] = [
         Code::BuildFailed,
         Code::StartFailed,
         Code::HealthFailed,
         Code::SoakFailed,
         Code::Stalled,
         Code::Unavailable,
+        Code::Invalid,
     ];
 }
 
@@ -96,6 +100,10 @@ impl Failure {
             ],
             Code::Stalled => vec![status("see which release is unhealthy")],
             Code::Unavailable => vec![status("check again once Docker and the proxy are up")],
+            Code::Invalid => vec![hint(
+                "funade plan".into(),
+                "check the fix compiles before deploying it",
+            )],
         }
     }
 
@@ -112,6 +120,17 @@ impl From<PortError> for Failure {
     fn from(error: PortError) -> Self {
         Failure {
             code: Code::Unavailable,
+            sha: None,
+            live: None,
+            detail: error.to_string(),
+        }
+    }
+}
+
+impl From<CompileError> for Failure {
+    fn from(error: CompileError) -> Self {
+        Failure {
+            code: Code::Invalid,
             sha: None,
             live: None,
             detail: error.to_string(),

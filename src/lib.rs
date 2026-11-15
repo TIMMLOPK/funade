@@ -4,10 +4,13 @@
 //! loop by [`engine::Engine`]. It talks to the server only through the traits
 //! in [`ports`], so it never names Docker or Caddy.
 
+pub mod adapters;
 pub mod cli;
+pub mod compile;
 pub mod contract;
 pub mod engine;
 pub mod model;
 pub mod ports;
 pub mod reconcile;
+pub mod release;
 pub mod sim;

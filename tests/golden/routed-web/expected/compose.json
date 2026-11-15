@@ -1,0 +1,115 @@
+{
+  "networks": {
+    "default": {
+      "external": true,
+      "name": "funade-shop-prod"
+    }
+  },
+  "services": {
+    "cache": {
+      "command": [
+        "sh",
+        "-c",
+        "while true; do sleep 30; done"
+      ],
+      "image": "busybox:1.36",
+      "labels": {
+        "funade.app": "shop",
+        "funade.stage": "prod"
+      },
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "source": "cache-data",
+          "target": "/data",
+          "type": "volume",
+          "volume": {}
+        },
+        {
+          "bind": {
+            "create_host_path": true
+          },
+          "read_only": true,
+          "source": "/var/lib/funade/shop/prod/src/seed",
+          "target": "/seed",
+          "type": "bind"
+        }
+      ]
+    },
+    "web": {
+      "build": {
+        "args": {
+          "HEALTHY": "${HEALTHY:-yes}",
+          "VERSION": "${VERSION:-dev}"
+        },
+        "context": "/var/lib/funade/shop/prod/src",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "cache": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "env_file": [
+        {
+          "path": "/var/lib/funade/shop/prod/src/.env.web",
+          "required": false
+        }
+      ],
+      "environment": {
+        "API_KEY": "${API_KEY}",
+        "MODE": "production"
+      },
+      "healthcheck": {
+        "interval": "2s",
+        "test": [
+          "CMD",
+          "wget",
+          "-qO-",
+          "http://localhost:3000/healthz"
+        ]
+      },
+      "image": "shop-web:3f9a1c0d2b4e5f60718293a4b5c6d7e8f9012345",
+      "labels": {
+        "funade.app": "shop",
+        "funade.release": "3f9a1c0d2b4e5f60718293a4b5c6d7e8f9012345",
+        "funade.stage": "prod"
+      },
+      "networks": {
+        "default": null
+      },
+      "restart": "unless-stopped"
+    },
+    "worker": {
+      "build": {
+        "context": "/var/lib/funade/shop/prod/src",
+        "dockerfile": "Dockerfile"
+      },
+      "command": [
+        "sh",
+        "-c",
+        "while true; do sleep 30; done"
+      ],
+      "environment": [
+        "API_KEY=${API_KEY}"
+      ],
+      "image": "shop-worker:3f9a1c0d2b4e5f60718293a4b5c6d7e8f9012345",
+      "labels": {
+        "funade.app": "shop",
+        "funade.stage": "prod"
+      },
+      "networks": {
+        "default": null
+      }
+    }
+  },
+  "volumes": {
+    "cache-data": {
+      "external": true,
+      "name": "shop-prod_cache-data"
+    }
+  }
+}

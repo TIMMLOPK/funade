@@ -19,6 +19,12 @@ impl Sha {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The first twelve characters: enough to tell releases apart, and short
+    /// enough to fit in a container name.
+    pub fn short(&self) -> &str {
+        self.0.get(..12).unwrap_or(&self.0)
+    }
 }
 
 impl fmt::Display for Sha {

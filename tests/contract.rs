@@ -19,6 +19,7 @@ fn position(code: Code) -> usize {
         Code::SoakFailed => 3,
         Code::Stalled => 4,
         Code::Unavailable => 5,
+        Code::Invalid => 6,
     }
 }
 
