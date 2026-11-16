@@ -12,7 +12,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::model::{Health, InPlace, Instance, Jobs, Sha, Time, Verdict};
+use crate::model::{Health, InPlace, Instance, Jobs, Log, Sha, Time, Verdict};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PortError {
@@ -59,6 +59,11 @@ pub trait Runtime {
     fn replace(&self, sha: &Sha, jobs: Jobs) -> Result<()>;
     /// The in-place services as they are, and which of `releases` they match.
     fn in_place(&self, releases: &BTreeSet<Sha>) -> Result<InPlace>;
+    /// What each service of a release printed last, sorted by service. A
+    /// release that was stopped or replaced still has its last lines.
+    fn logs(&self, sha: &Sha) -> Result<Vec<Log>>;
+    /// What building the release printed. Empty when it was never built here.
+    fn build_log(&self, sha: &Sha) -> Result<Vec<String>>;
 }
 
 /// One adapter can serve several ports, as Docker does for `Runtime` and
@@ -85,6 +90,12 @@ impl<T: Runtime + ?Sized> Runtime for Rc<T> {
     fn in_place(&self, releases: &BTreeSet<Sha>) -> Result<InPlace> {
         (**self).in_place(releases)
     }
+    fn logs(&self, sha: &Sha) -> Result<Vec<Log>> {
+        (**self).logs(sha)
+    }
+    fn build_log(&self, sha: &Sha) -> Result<Vec<String>> {
+        (**self).build_log(sha)
+    }
 }
 
 impl<T: Probe + ?Sized> Probe for Rc<T> {
@@ -108,6 +119,9 @@ pub trait Probe {
 pub trait Ledger {
     fn verdicts(&self) -> Result<BTreeMap<Sha, Verdict>>;
     fn record(&self, sha: &Sha, verdict: Verdict) -> Result<()>;
+    /// The releases that have a verdict, in the order they were last
+    /// recorded, oldest first.
+    fn history(&self) -> Result<Vec<Sha>>;
 }
 
 pub trait Clock {

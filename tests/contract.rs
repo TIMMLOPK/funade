@@ -20,6 +20,8 @@ fn position(code: Code) -> usize {
         Code::Stalled => 4,
         Code::Unavailable => 5,
         Code::Invalid => 6,
+        Code::Refused => 7,
+        Code::NotConfigured => 8,
     }
 }
 
@@ -88,12 +90,13 @@ fn successful_deploy_and_status_read_as_documented() {
         })
     );
 
-    let status = contract::status(&a, &engine.observe(&a).unwrap(), sim.now(), &POLICY);
+    let status = contract::status(&a, false, &engine.observe(&a).unwrap(), sim.now(), &POLICY);
     assert_eq!(
         serde_json::to_value(&status).unwrap(),
         json!({
             "ok": true,
             "want": "a",
+            "pinned": false,
             "live": "a",
             "settled": false,
             "pending": null,

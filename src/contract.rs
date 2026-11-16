@@ -6,7 +6,7 @@
 use serde::Serialize;
 
 use crate::engine::Outcome;
-use crate::model::{Health, Policy, Reason, Role, RunState, Seen, Sha, Time, Verdict};
+use crate::model::{Health, Log, Policy, Reason, Role, RunState, Seen, Sha, Time, Verdict};
 use crate::ports::PortError;
 use crate::reconcile::next;
 use crate::release::CompileError;
@@ -40,10 +40,15 @@ pub enum Code {
     Unavailable,
     /// The repository's files cannot be turned into a release.
     Invalid,
+    /// The command asks for something that is not there: a release that
+    /// never passed, a service the release does not have.
+    Refused,
+    /// This server's Funade config is missing or wrong.
+    NotConfigured,
 }
 
 impl Code {
-    pub const ALL: [Code; 7] = [
+    pub const ALL: [Code; 9] = [
         Code::BuildFailed,
         Code::StartFailed,
         Code::HealthFailed,
@@ -51,6 +56,8 @@ impl Code {
         Code::Stalled,
         Code::Unavailable,
         Code::Invalid,
+        Code::Refused,
+        Code::NotConfigured,
     ];
 }
 
@@ -104,6 +111,8 @@ impl Failure {
                 "funade plan".into(),
                 "check the fix compiles before deploying it",
             )],
+            Code::Refused => vec![status("see which releases are on the server")],
+            Code::NotConfigured => vec![status("check again once the config file is fixed")],
         }
     }
 
@@ -112,6 +121,26 @@ impl Failure {
             ok: false,
             next: self.hints(),
             body: self,
+        }
+    }
+}
+
+impl Failure {
+    pub fn refused(detail: impl Into<String>) -> Self {
+        Failure {
+            code: Code::Refused,
+            sha: None,
+            live: None,
+            detail: detail.into(),
+        }
+    }
+
+    pub fn not_configured(detail: impl Into<String>) -> Self {
+        Failure {
+            code: Code::NotConfigured,
+            sha: None,
+            live: None,
+            detail: detail.into(),
         }
     }
 }
@@ -197,8 +226,12 @@ fn describe(reason: Reason) -> &'static str {
 
 #[derive(Debug, Serialize)]
 pub struct Status {
-    /// The commit git asks for.
+    /// The release the engine is converging on: the branch head, or the
+    /// release a rollback asked for.
     pub want: Sha,
+    /// True when `want` comes from a rollback. It goes back to the branch
+    /// head when the head moves.
+    pub pinned: bool,
     /// The release taking traffic.
     pub live: Option<Sha>,
     /// True when what is live is what git wants and nothing is left to do.
@@ -219,7 +252,7 @@ pub struct Release {
     pub verdict: Option<Verdict>,
 }
 
-pub fn status(want: &Sha, seen: &Seen, now: Time, policy: &Policy) -> Reply<Status> {
+pub fn status(want: &Sha, pinned: bool, seen: &Seen, now: Time, policy: &Policy) -> Reply<Status> {
     let action = next(want, seen, now, policy);
     let pending = (action != crate::model::Action::Nothing).then(|| action.verb());
     let live = seen.routed.clone();
@@ -252,6 +285,7 @@ pub fn status(want: &Sha, seen: &Seen, now: Time, policy: &Policy) -> Reply<Stat
         body: Status {
             settled: pending.is_none() && live.as_ref() == Some(want) && seen.passed(want),
             want: want.clone(),
+            pinned,
             live,
             pending,
             in_place: match seen.in_place.state {
@@ -262,4 +296,85 @@ pub fn status(want: &Sha, seen: &Seen, now: Time, policy: &Policy) -> Reply<Stat
         },
         next,
     }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Logs {
+    pub release: Sha,
+    pub logs: Vec<Log>,
+}
+
+/// How many lines of each service a reply carries.
+pub const SHOWN: usize = 100;
+
+/// What a release's services printed, cut down to what was asked for.
+pub fn logs(
+    release: &Sha,
+    mut logs: Vec<Log>,
+    service: Option<&str>,
+    errors: bool,
+) -> Result<Reply<Logs>, Failure> {
+    let refuse = |detail: String| Failure {
+        sha: Some(release.clone()),
+        ..Failure::refused(detail)
+    };
+    if logs.is_empty() {
+        return Err(refuse(format!(
+            "nothing that release {release} printed is on this server"
+        )));
+    }
+    if let Some(service) = service {
+        let names: Vec<&str> = logs.iter().map(|log| log.service.as_str()).collect();
+        if !names.contains(&service) {
+            return Err(refuse(format!(
+                "release {release} has no logs for `{service}`; it has them for: {}",
+                names.join(", ")
+            )));
+        }
+        logs.retain(|log| log.service == service);
+    }
+    for log in &mut logs {
+        if errors {
+            log.lines.retain(|line| looks_like_an_error(line));
+        }
+        let extra = log.lines.len().saturating_sub(SHOWN);
+        log.lines.drain(..extra);
+    }
+    // A crash does not always say "error". An empty answer points at the
+    // full logs instead of leaving the agent to guess.
+    let nothing = errors && logs.iter().all(|log| log.lines.is_empty());
+    let next = if nothing {
+        let service = service.map(|s| format!(" {s}")).unwrap_or_default();
+        vec![Hint {
+            cmd: format!("funade logs{service} --release {release}"),
+            why: "no line looked like an error; read all of them".into(),
+        }]
+    } else {
+        vec![]
+    };
+    Ok(Reply {
+        ok: true,
+        body: Logs {
+            release: release.clone(),
+            logs,
+        },
+        next,
+    })
+}
+
+fn looks_like_an_error(line: &str) -> bool {
+    const SIGNS: [&str; 10] = [
+        "error",
+        "exception",
+        "panic",
+        "fatal",
+        "traceback",
+        "failed",
+        "denied",
+        "refused",
+        "cannot",
+        "killed",
+    ];
+    let line = line.to_lowercase();
+    SIGNS.iter().any(|sign| line.contains(sign))
 }

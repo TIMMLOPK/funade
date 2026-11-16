@@ -36,6 +36,10 @@ impl Engine {
         &self.policy
     }
 
+    pub fn ports(&self) -> &Ports {
+        &self.ports
+    }
+
     pub fn observe(&self, want: &Sha) -> Result<Seen> {
         let instances = self.ports.runtime.running()?;
         let health = instances

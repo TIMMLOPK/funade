@@ -7,11 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::model::{Health, InPlace, Instance, JobState, Jobs, RunState, Sha, Time, Verdict};
+use crate::model::{Health, InPlace, Instance, JobState, Jobs, Log, RunState, Sha, Time, Verdict};
 use crate::ports::{Clock, Ledger, PortError, Ports, Probe, Result, Router, Runtime};
 
 /// How long a release takes to answer its first health check.
 pub const BOOT: Duration = Duration::from_secs(5);
+
+/// The name the build's output is kept under, beside the services'.
+const BUILD: &str = "build";
 
 /// How a release behaves once it is asked to run.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -51,6 +54,11 @@ pub struct World {
     pub instances: BTreeMap<Sha, Instance>,
     pub routed: Option<Sha>,
     pub verdicts: BTreeMap<Sha, Verdict>,
+    /// The releases with a verdict, in the order they were last recorded.
+    pub history: Vec<Sha>,
+    /// What each release's services printed, and what its build printed
+    /// under the name `build`.
+    pub logs: BTreeMap<Sha, BTreeMap<String, Vec<String>>>,
     /// When set, every runtime call fails as unreachable.
     pub runtime_down: bool,
     pub in_place: Option<Applied>,
@@ -89,6 +97,12 @@ impl World {
         (!self.same_in_place.contains(sha)).then_some(sha)
     }
 
+    fn print(&mut self, sha: &Sha, service: &str, lines: &[&str]) {
+        let lines = lines.iter().map(|line| (*line).to_owned()).collect();
+        let services = self.logs.entry(sha.clone()).or_default();
+        services.insert(service.to_owned(), lines);
+    }
+
     fn up(&self) -> Result<()> {
         if self.runtime_down {
             return Err(PortError::Unavailable("the runtime is down".into()));
@@ -110,6 +124,8 @@ impl Sim {
             instances: BTreeMap::new(),
             routed: None,
             verdicts: BTreeMap::new(),
+            history: Vec::new(),
+            logs: BTreeMap::new(),
             runtime_down: false,
             in_place: None,
             same_in_place: BTreeSet::new(),
@@ -148,8 +164,10 @@ impl Runtime for Sim {
         let mut world = self.world();
         world.up()?;
         if world.behaviour(sha) == Behaviour::BuildFails {
+            world.print(sha, BUILD, &["error: `npm run build` exited with status 1"]);
             return Err(PortError::Failed("the build exited with status 1".into()));
         }
+        world.print(sha, BUILD, &["built web", "built worker"]);
         world.built.insert(sha.clone());
         Ok(())
     }
@@ -172,6 +190,12 @@ impl Runtime for Sim {
             started: world.now,
             state: RunState::Running,
         };
+        let printed: &[&str] = match world.behaviour(sha) {
+            Behaviour::Exits => &["starting", "fatal: the port is already in use"],
+            Behaviour::NeverHealthy => &["starting", "error: GET /healthz answered 500"],
+            _ => &["starting", "listening on :3000"],
+        };
+        world.print(sha, "web", printed);
         world.instances.insert(sha.clone(), instance);
         Ok(())
     }
@@ -201,7 +225,17 @@ impl Runtime for Sim {
         world.up()?;
         if jobs == Jobs::Run {
             world.jobs_run.push(sha.clone());
+            let printed: &[&str] = match world.behaviour(sha) {
+                Behaviour::JobFails => &["error: the column `email` already exists"],
+                _ => &["migrated"],
+            };
+            world.print(sha, "migrate", printed);
         }
+        let printed: &[&str] = match world.behaviour(sha) {
+            Behaviour::WorkerCrashes => &["starting", "panic: QUEUE_URL is not set"],
+            _ => &["starting", "waiting for work"],
+        };
+        world.print(sha, "worker", printed);
         world.in_place = Some(Applied {
             by: sha.clone(),
             started: world.now,
@@ -255,6 +289,26 @@ impl Runtime for Sim {
             health,
         })
     }
+
+    fn logs(&self, sha: &Sha) -> Result<Vec<Log>> {
+        let world = self.world();
+        world.up()?;
+        let services = world.logs.get(sha).into_iter().flatten();
+        Ok(services
+            .filter(|(service, _)| *service != BUILD)
+            .map(|(service, lines)| Log {
+                service: service.clone(),
+                lines: lines.clone(),
+            })
+            .collect())
+    }
+
+    fn build_log(&self, sha: &Sha) -> Result<Vec<String>> {
+        let world = self.world();
+        world.up()?;
+        let printed = world.logs.get(sha).and_then(|services| services.get(BUILD));
+        Ok(printed.cloned().unwrap_or_default())
+    }
 }
 
 impl Router for Sim {
@@ -295,8 +349,15 @@ impl Ledger for Sim {
     }
 
     fn record(&self, sha: &Sha, verdict: Verdict) -> Result<()> {
-        self.world().verdicts.insert(sha.clone(), verdict);
+        let mut world = self.world();
+        world.verdicts.insert(sha.clone(), verdict);
+        world.history.retain(|recorded| recorded != sha);
+        world.history.push(sha.clone());
         Ok(())
+    }
+
+    fn history(&self) -> Result<Vec<Sha>> {
+        Ok(self.world().history.clone())
     }
 }
 

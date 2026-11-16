@@ -3,8 +3,9 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -22,6 +23,9 @@ use crate::release::{CompileError, Target};
 /// <root>/src/<sha>/        the repository at that commit
 /// <root>/releases/<sha>/   the compiled release folder
 /// <root>/verdicts/<sha>    one verdict per release
+/// <root>/builds/<sha>.log  what building the release printed
+/// <root>/logs/<sha>/       the last lines of services that were removed
+/// <root>/pin               the release `rollback` asked for, when present
 /// <root>/env               variables for the Compose file, when present
 /// ```
 #[derive(Clone, Debug)]
@@ -31,12 +35,15 @@ pub struct Stage {
     pub root: PathBuf,
     /// A git repository on this server that has the commits to deploy.
     pub repo: PathBuf,
+    /// The branch of `repo` this stage follows.
+    pub branch: String,
     pub proxy: Proxy,
 }
 
 /// The Caddy that fronts every stage on this server. It runs in a container
 /// with `dir` mounted as its config folder.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Proxy {
     pub dir: PathBuf,
     pub container: String,
@@ -57,6 +64,15 @@ impl Stage {
 
     pub fn source(&self, sha: &Sha) -> PathBuf {
         self.root.join("src").join(sha.as_str())
+    }
+
+    pub fn build_log(&self, sha: &Sha) -> PathBuf {
+        self.root.join("builds").join(format!("{sha}.log"))
+    }
+
+    /// Where the last lines of a release's removed services are kept.
+    pub fn logs(&self, sha: &Sha) -> PathBuf {
+        self.root.join("logs").join(sha.as_str())
     }
 
     /// Variables for `${NAME}` in the Compose file, when the stage has any.
@@ -91,15 +107,113 @@ pub fn run(program: &str, args: &[&str], dir: &Path) -> Result<String> {
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let tail: Vec<&str> = stderr.lines().rev().take(12).collect();
+    Err(failed(&line(), &String::from_utf8_lossy(&output.stderr)))
+}
+
+/// Run a command to the end and return everything it printed, output and
+/// errors together in the order they were written, and whether it worked.
+pub fn transcript(program: &str, args: &[&str], dir: &Path) -> Result<(String, bool)> {
+    let could_not = |e: std::io::Error| {
+        PortError::Unavailable(format!("`{program} {}` could not run: {e}", args.join(" ")))
+    };
+    let (mut reader, writer) = std::io::pipe().map_err(could_not)?;
+    let mut child = {
+        let mut command = Command::new(program);
+        command.args(args).current_dir(dir).stdin(Stdio::null());
+        command.stdout(writer.try_clone().map_err(could_not)?);
+        command.stderr(writer);
+        command.spawn().map_err(could_not)?
+        // The command's own ends of the pipe close here, so reading stops
+        // when the program does.
+    };
+    let mut printed = Vec::new();
+    reader.read_to_end(&mut printed).map_err(could_not)?;
+    let status = child.wait().map_err(could_not)?;
+    Ok((
+        String::from_utf8_lossy(&printed).into_owned(),
+        status.success(),
+    ))
+}
+
+/// The error for a command that ran and failed, from what it printed.
+pub fn failed(line: &str, printed: &str) -> PortError {
+    let tail: Vec<&str> = printed.lines().rev().take(12).collect();
     let tail: Vec<&str> = tail.into_iter().rev().collect();
-    let detail = format!("`{}` failed:\n{}", line(), tail.join("\n"));
-    if stderr.contains("Cannot connect to the Docker daemon") {
-        Err(PortError::Unavailable(detail))
+    let detail = format!("`{line}` failed:\n{}", tail.join("\n"));
+    if printed.contains("Cannot connect to the Docker daemon") {
+        PortError::Unavailable(detail)
     } else {
-        Err(PortError::Failed(detail))
+        PortError::Failed(detail)
     }
+}
+
+/// What git wants for a stage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Want {
+    /// The release the loop should converge on.
+    pub sha: Sha,
+    /// The head of the stage's branch.
+    pub head: Sha,
+    /// True when `sha` is a release `rollback` asked for, not the head.
+    pub pinned: bool,
+}
+
+/// A rollback: the release asked for, and the branch head at that moment.
+/// It holds until the head moves.
+#[derive(Serialize, Deserialize)]
+struct Pin {
+    sha: Sha,
+    head: Sha,
+}
+
+fn pin_file(stage: &Stage) -> PathBuf {
+    stage.root.join("pin")
+}
+
+/// The branch head, or the release a rollback pinned while the head has not
+/// moved since.
+pub fn want(stage: &Stage) -> Result<Want> {
+    let commit = format!("{}^{{commit}}", stage.branch);
+    let head = run(
+        "git",
+        &["rev-parse", "--verify", "--quiet", &commit],
+        &stage.repo,
+    )
+    .map_err(|_| {
+        PortError::Unavailable(format!(
+            "the branch `{}` is not in the repository at {}",
+            stage.branch,
+            stage.repo.display()
+        ))
+    })?;
+    let head = Sha::new(head.trim());
+    let pin = fs::read_to_string(pin_file(stage)).ok();
+    let pin = pin.and_then(|text| serde_json::from_str::<Pin>(&text).ok());
+    Ok(match pin {
+        Some(pin) if pin.head == head && pin.sha != head => Want {
+            sha: pin.sha,
+            head,
+            pinned: true,
+        },
+        _ => Want {
+            sha: head.clone(),
+            head,
+            pinned: false,
+        },
+    })
+}
+
+/// Make `sha` what the stage wants until the branch head moves from `head`.
+pub fn pin(stage: &Stage, sha: &Sha, head: &Sha) -> Result<()> {
+    let pin = Pin {
+        sha: sha.clone(),
+        head: head.clone(),
+    };
+    let text = serde_json::to_string(&pin).expect("a pin serialises");
+    io("creating the stage folder", fs::create_dir_all(&stage.root))?;
+    let partial = stage.root.join(".pin");
+    io("writing the pin", fs::write(&partial, text))?;
+    io("writing the pin", fs::rename(&partial, pin_file(stage)))
 }
 
 /// A file-system step failing is the server's fault, never a release's.
@@ -190,14 +304,12 @@ impl Verdicts {
             dir: stage.root.join("verdicts"),
         }
     }
-}
 
-impl Ledger for Verdicts {
-    fn verdicts(&self) -> Result<BTreeMap<Sha, Verdict>> {
+    fn records(&self) -> Result<Vec<(Sha, Record)>> {
         let Ok(entries) = fs::read_dir(&self.dir) else {
-            return Ok(BTreeMap::new());
+            return Ok(Vec::new());
         };
-        let mut verdicts = BTreeMap::new();
+        let mut records = Vec::new();
         for entry in entries {
             let file = io("listing verdicts", entry)?.path();
             let Some(name) = file.file_name().and_then(|n| n.to_str()) else {
@@ -210,9 +322,22 @@ impl Ledger for Verdicts {
             let record: Record = serde_json::from_str(&text).map_err(|e| {
                 PortError::Unavailable(format!("the verdict {} is unreadable: {e}", file.display()))
             })?;
-            verdicts.insert(Sha::new(name), record.verdict);
+            records.push((Sha::new(name), record));
         }
-        Ok(verdicts)
+        Ok(records)
+    }
+}
+
+impl Ledger for Verdicts {
+    fn verdicts(&self) -> Result<BTreeMap<Sha, Verdict>> {
+        let records = self.records()?.into_iter();
+        Ok(records.map(|(sha, record)| (sha, record.verdict)).collect())
+    }
+
+    fn history(&self) -> Result<Vec<Sha>> {
+        let mut records = self.records()?;
+        records.sort_by(|(a, first), (b, second)| (first.at, a).cmp(&(second.at, b)));
+        Ok(records.into_iter().map(|(sha, _)| sha).collect())
     }
 
     fn record(&self, sha: &Sha, verdict: Verdict) -> Result<()> {

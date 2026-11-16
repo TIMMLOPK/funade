@@ -14,10 +14,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use command::{attempt, sh};
 use funade::engine::{Engine, Outcome};
 use funade::host::{self, Proxy, Stage};
 use funade::model::{Action, Policy, Reason, Sha};
-use command::{attempt, sh};
 
 const APP: &str = "fe2e";
 const PROXY: &str = "fe2e-caddy";
@@ -87,6 +87,7 @@ fn remove_everything() {
 struct Bed {
     repo: PathBuf,
     stage: Stage,
+    config: PathBuf,
 }
 
 impl Bed {
@@ -135,14 +136,43 @@ impl Bed {
         let stage = Stage {
             app: APP.into(),
             stage: "prod".into(),
-            root: dir.join("stage"),
+            root: dir.join("root").join(APP).join("prod"),
             repo: repo.clone(),
+            branch: "main".into(),
             proxy: Proxy {
                 dir: proxy,
                 container: PROXY.into(),
             },
         };
-        Bed { repo, stage }
+        // The same server as the `funade` binary is told about it.
+        let config = serde_json::json!({
+            "app": APP,
+            "repo": repo,
+            "root": dir.join("root"),
+            "proxy": {"dir": stage.proxy.dir, "container": PROXY},
+            "stages": {"prod": {"branch": "main"}},
+        });
+        let config_file = dir.join("config.json");
+        fs::write(&config_file, config.to_string()).unwrap();
+        Bed {
+            repo,
+            stage,
+            config: config_file,
+        }
+    }
+
+    /// Run the real binary and read its reply.
+    fn funade(&self, args: &[&str]) -> serde_json::Value {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_funade"))
+            .args(args)
+            .env("FUNADE_CONFIG", &self.config)
+            .current_dir(self.config.parent().unwrap())
+            .output()
+            .unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|e| panic!("`funade {}` printed no JSON: {e}", args.join(" ")));
+        assert_eq!(output.status.success(), reply["ok"] == true);
+        reply
     }
 
     /// Commit a version of the app. An unhealthy one has no `/healthz`.
@@ -282,6 +312,23 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
         format!("{APP}-worker:{a}")
     );
 
+    // Its containers are gone, and what they printed is not.
+    let reply = bed.funade(&["logs", "--release", b.short()]);
+    assert_eq!(reply["release"], b.as_str());
+    let services: Vec<&str> = reply["logs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|log| log["service"].as_str().unwrap())
+        .collect();
+    assert_eq!(services, ["migrate", "web", "worker"]);
+    let reply = bed.funade(&["logs", "--release", b.as_str(), "--build"]);
+    assert!(!reply["logs"][0]["lines"].as_array().unwrap().is_empty());
+    // With no release named, the logs are the live release's.
+    let reply = bed.funade(&["logs", "web"]);
+    assert_eq!(reply["release"], a.as_str());
+    assert_eq!(reply["logs"].as_array().unwrap().len(), 1);
+
     // A good release takes over, and the old one is retired after the soak.
     let c = bed.commit("c", true);
     let outcome = engine.deploy(&c).unwrap();
@@ -306,14 +353,17 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
     assert_eq!(bed.migrations(), ["version a", "version b", "version c"]);
 
     // A rollback goes back through the gate and does not migrate again.
-    let outcome = engine.deploy(&a).unwrap();
-    assert_eq!(
-        outcome,
-        Outcome::Live {
-            sha: a.clone(),
-            settled: true
-        }
-    );
+    // With no release named it skips `b`, which failed.
+    let reply = bed.funade(&["rollback"]);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["sha"], a.as_str());
+    assert_eq!(reply["settled"], true);
+    let status = bed.funade(&["status"]);
+    assert_eq!(status["want"], a.as_str());
+    assert_eq!(status["pinned"], true);
+    assert_eq!(status["live"], a.as_str());
+    // Retiring `c` is left for the daemon, and `status` says so.
+    assert_eq!(status["pending"], "retire", "{status}");
     assert_eq!(bed.visit(), "version a");
     assert_eq!(
         bed.migrations().len(),

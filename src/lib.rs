@@ -6,7 +6,9 @@
 
 pub mod adapters;
 pub mod cli;
+pub mod command;
 pub mod compile;
+pub mod config;
 pub mod contract;
 pub mod engine;
 pub mod host;

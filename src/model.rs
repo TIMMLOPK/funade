@@ -119,6 +119,13 @@ impl Default for InPlace {
     }
 }
 
+/// What one service of a release printed, oldest line first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Log {
+    pub service: String,
+    pub lines: Vec<String>,
+}
+
 /// Why a release failed.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
