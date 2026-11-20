@@ -1,0 +1,13 @@
+# Funade
+
+> Deploy to a server you own. One command. Every command prints one JSON object with `ok` and a `next` list of commands to run.
+
+## Docs
+
+- [Getting started](/guides/getting-started/): install Funade and write its config file
+- [Deploying](/guides/deploying/): deploy a commit, check what is live, roll back
+- [When a deploy fails](/guides/failures/): failure codes and what to do
+- [Using Funade with agents](/guides/agents/): the agent skill
+- [Commands](/reference/commands/)
+- [Replies](/reference/replies/): the JSON reply format
+- [Configuration](/reference/configuration/)

@@ -1,0 +1,67 @@
+---
+// A terminal window showing one Funade session. Lines appear one after another.
+---
+
+<figure class="term not-content" aria-label="A terminal session deploying with Funade">
+	<div class="bar">
+		<span class="dot"></span><span class="dot"></span><span class="dot"></span>
+		<span class="name">~/shop — funade</span>
+	</div>
+	<pre><code><span class="l"><span class="p">$</span> git push origin main</span>
+<span class="l dim">To /srv/git/shop.git   81c2d4e..3f9a1c0  main -&gt; main</span>
+<span class="l"><span class="p">$</span> funade deploy</span>
+<span class="l">&#123;"<span class="k">ok</span>": <span class="t">true</span>, "<span class="k">sha</span>": <span class="s">"3f9a1c0"</span>, "<span class="k">live</span>": <span class="s">"3f9a1c0"</span>,</span>
+<span class="l"> "<span class="k">settled</span>": <span class="f">false</span>, "<span class="k">next</span>": []&#125;</span>
+<span class="l"><span class="p">$</span> <span class="cursor">_</span></span></code></pre>
+</figure>
+
+<style>
+	.term {
+		margin: 2rem auto 0;
+		max-width: 44rem;
+		border: 1px solid var(--sl-color-gray-4);
+		background: var(--sl-color-black);
+		box-shadow: 8px 8px 0 0 var(--sl-color-gray-5);
+		text-align: start;
+	}
+	.bar {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.5rem 0.75rem;
+		background: var(--sl-color-gray-6);
+		border-bottom: 1px solid var(--sl-color-gray-4);
+		font-size: 0.75rem;
+		color: var(--sl-color-gray-3);
+	}
+	.dot {
+		width: 0.65rem;
+		height: 0.65rem;
+		border: 1px solid var(--sl-color-gray-3);
+	}
+	.name {
+		margin-inline-start: auto;
+	}
+	pre {
+		margin: 0;
+		padding: 1rem 1.25rem;
+		overflow-x: auto;
+		font-size: 0.85rem;
+		line-height: 1.7;
+		color: var(--sl-color-white);
+		background: transparent;
+		border: 0;
+	}
+	.p { color: var(--sl-color-gray-3); }
+	.dim { color: var(--sl-color-gray-3); }
+	.k { color: var(--sl-color-white); }
+	.s { color: var(--sl-color-gray-2); }
+	.t, .f { color: var(--sl-color-white); font-weight: 700; }
+	.cursor { animation: blink 1.1s steps(1) infinite; }
+
+	@keyframes blink { 50% { opacity: 0; } }
+
+	@media (prefers-reduced-motion: reduce) {
+		.cursor { animation: none; }
+	}
+</style>
