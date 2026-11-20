@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use crate::model::{Health, InPlace, Instance, JobState, Jobs, Log, RunState, Sha, Time, Verdict};
 use crate::ports::{Clock, Ledger, PortError, Ports, Probe, Result, Router, Runtime};
 
@@ -17,7 +19,8 @@ pub const BOOT: Duration = Duration::from_secs(5);
 const BUILD: &str = "build";
 
 /// How a release behaves once it is asked to run.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Behaviour {
     /// Healthy once booted, and stays healthy.
     Healthy,
@@ -38,14 +41,14 @@ pub enum Behaviour {
 }
 
 /// The in-place services as last replaced.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Applied {
     /// The release they were replaced with.
     pub by: Sha,
     pub started: Time,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct World {
     pub now: Time,
     /// Releases not listed here are `Healthy`.
@@ -59,6 +62,9 @@ pub struct World {
     /// What each release's services printed, and what its build printed
     /// under the name `build`.
     pub logs: BTreeMap<Sha, BTreeMap<String, Vec<String>>>,
+    /// What a release's service prints in place of the stock lines, for a
+    /// scenario whose clue is in the logs.
+    pub says: BTreeMap<Sha, BTreeMap<String, Vec<String>>>,
     /// When set, every runtime call fails as unreachable.
     pub runtime_down: bool,
     pub in_place: Option<Applied>,
@@ -98,7 +104,11 @@ impl World {
     }
 
     fn print(&mut self, sha: &Sha, service: &str, lines: &[&str]) {
-        let lines = lines.iter().map(|line| (*line).to_owned()).collect();
+        let scripted = self.says.get(sha).and_then(|says| says.get(service));
+        let lines = match scripted {
+            Some(lines) => lines.clone(),
+            None => lines.iter().map(|line| (*line).to_owned()).collect(),
+        };
         let services = self.logs.entry(sha.clone()).or_default();
         services.insert(service.to_owned(), lines);
     }
@@ -126,12 +136,18 @@ impl Sim {
             verdicts: BTreeMap::new(),
             history: Vec::new(),
             logs: BTreeMap::new(),
+            says: BTreeMap::new(),
             runtime_down: false,
             in_place: None,
             same_in_place: BTreeSet::new(),
             in_place_down: false,
             jobs_run: Vec::new(),
         })))
+    }
+
+    /// Carry on from a world that was saved earlier.
+    pub fn resume(world: World) -> Self {
+        Sim(Rc::new(RefCell::new(world)))
     }
 
     pub fn world(&self) -> RefMut<'_, World> {

@@ -26,6 +26,7 @@ use crate::release::{CompileError, Target};
 /// <root>/builds/<sha>.log  what building the release printed
 /// <root>/logs/<sha>/       the last lines of services that were removed
 /// <root>/pin               the release `rollback` asked for, when present
+/// <root>/lock              held by whoever is changing the stage
 /// <root>/env               variables for the Compose file, when present
 /// ```
 #[derive(Clone, Debug)]
@@ -35,8 +36,11 @@ pub struct Stage {
     pub root: PathBuf,
     /// A git repository on this server that has the commits to deploy.
     pub repo: PathBuf,
-    /// The branch of `repo` this stage follows.
+    /// The branch this stage follows.
     pub branch: String,
+    /// The git remote of `repo` the branch is fetched from. Without one,
+    /// commits arrive by being pushed to `repo` itself.
+    pub remote: Option<String>,
     pub proxy: Proxy,
 }
 
@@ -166,6 +170,43 @@ struct Pin {
     head: Sha,
 }
 
+/// Where the head of the stage's branch is read from. A fetched branch gets
+/// a ref of Funade's own, so the repository's branches are left alone
+/// whether it is bare, a mirror or somebody's checkout.
+fn head_ref(stage: &Stage) -> String {
+    match &stage.remote {
+        Some(_) => format!("refs/funade/{}", stage.branch),
+        None => format!("refs/heads/{}", stage.branch),
+    }
+}
+
+/// Bring the stage's branch up to date with its remote, when it has one.
+pub fn fetch(stage: &Stage) -> Result<()> {
+    let Some(remote) = &stage.remote else {
+        return Ok(());
+    };
+    let refspec = format!("+refs/heads/{}:{}", stage.branch, head_ref(stage));
+    run("git", &["fetch", "--quiet", remote, &refspec], &stage.repo)
+        .map(drop)
+        // A remote that cannot be reached is not a failure of any release.
+        .map_err(|error| match error {
+            PortError::Failed(detail) => PortError::Unavailable(detail),
+            other => other,
+        })
+}
+
+/// Wait for the stage and hold it. Whoever changes a stage, the daemon for
+/// one step or a command until it is done, holds this while it does.
+pub fn lock(stage: &Stage) -> Result<fs::File> {
+    io("creating the stage folder", fs::create_dir_all(&stage.root))?;
+    let file = io(
+        "opening the stage lock",
+        fs::File::create(stage.root.join("lock")),
+    )?;
+    io("waiting for the stage lock", file.lock())?;
+    Ok(file)
+}
+
 fn pin_file(stage: &Stage) -> PathBuf {
     stage.root.join("pin")
 }
@@ -173,18 +214,21 @@ fn pin_file(stage: &Stage) -> PathBuf {
 /// The branch head, or the release a rollback pinned while the head has not
 /// moved since.
 pub fn want(stage: &Stage) -> Result<Want> {
-    let commit = format!("{}^{{commit}}", stage.branch);
+    let commit = format!("{}^{{commit}}", head_ref(stage));
     let head = run(
         "git",
         &["rev-parse", "--verify", "--quiet", &commit],
         &stage.repo,
     )
     .map_err(|_| {
-        PortError::Unavailable(format!(
-            "the branch `{}` is not in the repository at {}",
-            stage.branch,
-            stage.repo.display()
-        ))
+        let repo = stage.repo.display();
+        PortError::Unavailable(match &stage.remote {
+            Some(remote) => format!(
+                "the branch `{}` has not been fetched from `{remote}` into {repo} yet",
+                stage.branch
+            ),
+            None => format!("the branch `{}` is not in {repo}", stage.branch),
+        })
     })?;
     let head = Sha::new(head.trim());
     let pin = fs::read_to_string(pin_file(stage)).ok();

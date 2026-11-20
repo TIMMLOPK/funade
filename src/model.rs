@@ -64,7 +64,7 @@ pub enum RunState {
 }
 
 /// A release the runtime knows about, running or crashed.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Instance {
     pub started: Time,
     pub state: RunState,
@@ -289,6 +289,21 @@ pub enum Action {
 }
 
 impl Action {
+    /// The release the step is about.
+    pub fn release(&self) -> Option<&Sha> {
+        match self {
+            Action::Build(sha)
+            | Action::Replace(sha, _)
+            | Action::Start(sha)
+            | Action::Admit(sha)
+            | Action::Confirm(sha)
+            | Action::Reject(sha, _)
+            | Action::Retire(sha)
+            | Action::Evict(sha) => Some(sha),
+            Action::Nothing => None,
+        }
+    }
+
     pub fn verb(&self) -> &'static str {
         match self {
             Action::Build(_) => "build",

@@ -139,6 +139,7 @@ impl Bed {
             root: dir.join("root").join(APP).join("prod"),
             repo: repo.clone(),
             branch: "main".into(),
+            remote: None,
             proxy: Proxy {
                 dir: proxy,
                 container: PROXY.into(),
@@ -151,6 +152,11 @@ impl Bed {
             "root": dir.join("root"),
             "proxy": {"dir": stage.proxy.dir, "container": PROXY},
             "stages": {"prod": {"branch": "main"}},
+            "policy": {
+                "gate_timeout": POLICY.gate_timeout.as_secs(),
+                "soak": POLICY.soak.as_secs(),
+                "tick": POLICY.tick.as_secs(),
+            },
         });
         let config_file = dir.join("config.json");
         fs::write(&config_file, config.to_string()).unwrap();
@@ -159,6 +165,17 @@ impl Bed {
             stage,
             config: config_file,
         }
+    }
+
+    /// Start the daemon. It stops when the value is dropped.
+    fn daemon(&self) -> Daemon {
+        let child = std::process::Command::new(env!("CARGO_BIN_EXE_funade"))
+            .arg("daemon")
+            .env("FUNADE_CONFIG", &self.config)
+            .current_dir(self.config.parent().unwrap())
+            .spawn()
+            .unwrap();
+        Daemon(child)
     }
 
     /// Run the real binary and read its reply.
@@ -264,6 +281,26 @@ impl Bed {
         }
         steps
     }
+}
+
+struct Daemon(std::process::Child);
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Wait for something the daemon should bring about.
+fn eventually(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
+    for _ in 0..seconds {
+        if done() {
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    panic!("the daemon never got to: {what}");
 }
 
 impl Drop for Bed {
@@ -374,6 +411,41 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
         bed.inspect(&worker, "{{.Config.Image}}"),
         format!("{APP}-worker:{a}")
     );
+
+    // From here the daemon is in charge. It finishes what the rollback
+    // left: the release that was rolled away from is retired.
+    let daemon = bed.daemon();
+    eventually("retire the release rolled away from", 30, || {
+        bed.releases_running() == [a.as_str()]
+    });
+
+    // A commit on the branch is all it takes to deploy, and it ends the
+    // rollback's pin.
+    let d = bed.commit("d", true);
+    eventually("deploy a new commit", 120, || bed.visit() == "version d");
+    eventually("retire the previous release", 60, || {
+        bed.releases_running() == [d.as_str()]
+    });
+    let status = bed.funade(&["status"]);
+    assert_eq!(status["want"], d.as_str());
+    assert_eq!(status["pinned"], false);
+    assert_eq!(status["settled"], true, "{status}");
+
+    // A broken commit is refused with nobody watching, and cleaned up.
+    let e = bed.commit("e", false);
+    let verdict = bed.stage.root.join("verdicts").join(e.as_str());
+    eventually("refuse a broken commit", 120, || verdict.is_file());
+    eventually("remove the broken release", 30, || {
+        bed.releases_running() == [d.as_str()]
+    });
+    assert_eq!(bed.visit(), "version d");
+    let status = bed.funade(&["status"]);
+    assert_eq!(status["live"], d.as_str());
+    assert_eq!(
+        status["next"][0]["cmd"],
+        format!("funade logs --release {e} --errors")
+    );
+    drop(daemon);
 
     // Through all of it, the database was never restarted.
     assert_eq!(bed.inspect(&db, "{{.Id}}"), db_container);

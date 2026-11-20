@@ -35,6 +35,8 @@ pub enum Command {
         #[arg(long, value_name = "SHA")]
         release: Option<String>,
     },
+    /// Keep every stage on what git wants, for as long as the server is up.
+    Daemon,
     /// Go back to an earlier release that passed.
     Rollback {
         /// The release to return to. The previous one when left out.

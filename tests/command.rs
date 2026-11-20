@@ -1,4 +1,6 @@
-use std::path::{Path, PathBuf};
+#![allow(dead_code)]
+
+use std::path::Path;
 use std::process::Command;
 
 /// Run a command that has to work, and return what it printed.

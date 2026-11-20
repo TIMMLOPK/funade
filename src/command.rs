@@ -1,7 +1,6 @@
 //! What each command does, given an engine to do it with.
 
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::cli::Command;
 use crate::contract::{self, Failure, Reply};
@@ -12,14 +11,15 @@ use crate::model::{Log, Policy, Sha, Verdict};
 /// A command's reply, and whether it worked.
 pub struct Output {
     pub ok: bool,
-    pub json: Value,
+    /// The reply as JSON, fields in the order the contract lists them.
+    pub json: String,
 }
 
 impl<T: Serialize> From<Reply<T>> for Output {
     fn from(reply: Reply<T>) -> Self {
         Output {
             ok: reply.ok,
-            json: serde_json::to_value(&reply).expect("a reply serialises"),
+            json: serde_json::to_string_pretty(&reply).expect("a reply serialises"),
         }
     }
 }
@@ -31,12 +31,20 @@ impl From<Failure> for Output {
 }
 
 /// Run a command against the real server.
-pub fn run(command: &Command, stage: &Stage) -> Output {
-    on_server(command, stage).unwrap_or_else(Output::from)
+pub fn run(command: &Command, stage: &Stage, policy: Policy) -> Output {
+    match host::ports(stage.clone()) {
+        Ok(ports) => run_on(command, stage, &Engine::new(ports, policy)),
+        Err(error) => Failure::from(error).into(),
+    }
 }
 
-fn on_server(command: &Command, stage: &Stage) -> Result<Output, Failure> {
-    let engine = Engine::new(host::ports(stage.clone())?, Policy::default());
+/// Run a command with an engine that is already wired to a server, real or
+/// fake. What git wants, the pin and the lock are the stage's either way.
+pub fn run_on(command: &Command, stage: &Stage, engine: &Engine) -> Output {
+    on_server(command, stage, engine).unwrap_or_else(Output::from)
+}
+
+fn on_server(command: &Command, stage: &Stage, engine: &Engine) -> Result<Output, Failure> {
     Ok(match command {
         Command::Status => {
             let want = host::want(stage)?;
@@ -47,15 +55,20 @@ fn on_server(command: &Command, stage: &Stage) -> Result<Output, Failure> {
         Command::Plan => {
             return Err(Failure::refused("`plan` is not built yet"));
         }
+        // Started from `main`, which gives it every stage.
+        Command::Daemon => return Err(Failure::refused("the daemon is not a one-stage command")),
         Command::Deploy => {
+            let _held = host::lock(stage)?;
+            host::fetch(stage)?;
             let want = host::want(stage)?;
             contract::deploy(engine.deploy(&want.sha)?).into()
         }
         Command::Rollback { to } => {
+            let _held = host::lock(stage)?;
             let want = host::want(stage)?;
-            let to = rollback_target(&engine, to.as_deref())?;
+            let to = rollback_target(engine, to.as_deref())?;
             host::pin(stage, &to, &want.head)?;
-            contract::deploy(rollback(&engine, &to)?).into()
+            contract::deploy(rollback(engine, &to)?).into()
         }
         Command::Logs {
             service,
@@ -63,7 +76,7 @@ fn on_server(command: &Command, stage: &Stage) -> Result<Output, Failure> {
             build,
             release,
         } => logs(
-            &engine,
+            engine,
             release.as_deref(),
             service.as_deref(),
             *errors,
