@@ -3,7 +3,6 @@
 use std::path::Path;
 use std::process::Command;
 
-/// Run a command that has to work, and return what it printed.
 pub fn sh(dir: &Path, program: &str, args: &[&str]) -> String {
     let output = Command::new(program)
         .args(args)
@@ -19,7 +18,6 @@ pub fn sh(dir: &Path, program: &str, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-/// Run a command whose failure does not matter.
 pub fn attempt(program: &str, args: &[&str]) {
     let _ = Command::new(program).args(args).output();
 }

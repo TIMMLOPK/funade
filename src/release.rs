@@ -1,11 +1,8 @@
-//! A release, described without naming a runtime or a proxy.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::model::Sha;
 
-/// Where a release goes: one stage of one app, at one commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     app: String,
@@ -14,8 +11,6 @@ pub struct Target {
 }
 
 impl Target {
-    /// App and stage names end up in container, network and volume names, so
-    /// they are limited to what all of those accept.
     pub fn new(app: &str, stage: &str, sha: Sha) -> Result<Self, CompileError> {
         for (what, name) in [("app", app), ("stage", stage)] {
             let ok = name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
@@ -48,27 +43,18 @@ impl Target {
     }
 }
 
-/// How a new version of a service takes over from the old one.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Rollout {
-    /// The new copy starts beside the old one and takes traffic once healthy.
     Beside,
-    /// The old copy is replaced. Left alone when nothing about it changed.
     InPlace,
-    /// Runs to completion each time a new release goes in: a migration.
-    /// Skipped when a release that already passed is put back.
     Job,
 }
 
-/// What a runtime adapter reports about a service, before any decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Facts {
     pub name: String,
-    /// The ports it listens on, in the order the file declares them.
     pub ports: Vec<u16>,
-    /// Whether it keeps data that a second copy would share.
     pub keeps_data: bool,
-    /// Whether another service waits for it to finish before starting.
     pub runs_to_completion: bool,
 }
 
@@ -76,26 +62,22 @@ pub struct Facts {
 pub struct Service {
     pub name: String,
     pub rollout: Rollout,
-    /// The port the proxy sends traffic to. Set exactly when routed.
     pub port: Option<u16>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub target: Target,
-    /// Sorted by name.
     pub services: Vec<Service>,
 }
 
 impl Release {
-    /// The services that start beside the old copy and take traffic.
     pub fn routed(&self) -> impl Iterator<Item = &Service> {
         self.services
             .iter()
             .filter(|s| s.rollout == Rollout::Beside)
     }
 
-    /// The services a stage has one set of: replaced in place, jobs included.
     pub fn in_place(&self) -> impl Iterator<Item = &Service> {
         self.services
             .iter()
@@ -103,29 +85,18 @@ impl Release {
     }
 }
 
-/// One file of a release folder.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct File {
-    /// Relative to the release folder.
     pub path: String,
     pub contents: String,
 }
 
-/// What an adapter adds to a release folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Emitted {
     pub files: Vec<File>,
-    /// The commands that do by hand what Funade would do with these files.
     pub by_hand: Vec<String>,
 }
 
-/// Decide each service's rollout.
-///
-/// A service rolls out beside its old copy exactly when the proxy routes to
-/// it. Everything else is replaced in place: a worker would process work
-/// twice, a database cannot share its files, and a service other services
-/// call by name would be reachable before it is healthy. A service that
-/// others wait on to finish is a job.
 pub fn classify(
     target: Target,
     facts: Vec<Facts>,
@@ -178,19 +149,14 @@ pub fn classify(
     Ok(Release { target, services })
 }
 
-/// The repository's files cannot be turned into a release.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompileError {
-    /// The proxy config routes to a service the app does not have.
     UnknownService(String),
-    /// The proxy config routes to a service that cannot take traffic safely.
     NotRoutable {
         service: String,
         problem: &'static str,
     },
-    /// Valid, but outside what this version handles.
     Unsupported(String),
-    /// Not the shape the tool's own output should have.
     Malformed(String),
 }
 

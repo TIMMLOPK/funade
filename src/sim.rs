@@ -1,7 +1,3 @@
-//! A fake server: every port, backed by one scripted world and a fake clock.
-//!
-//! The reconciler tests run against it, and the agent scenarios will too.
-
 use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -12,38 +8,26 @@ use serde::{Deserialize, Serialize};
 use crate::model::{Health, InPlace, Instance, JobState, Jobs, Log, RunState, Sha, Time, Verdict};
 use crate::ports::{Clock, Ledger, PortError, Ports, Probe, Result, Router, Runtime};
 
-/// How long a release takes to answer its first health check.
 pub const BOOT: Duration = Duration::from_secs(5);
 
-/// The name the build's output is kept under, beside the services'.
 const BUILD: &str = "build";
 
-/// How a release behaves once it is asked to run.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Behaviour {
-    /// Healthy once booted, and stays healthy.
     Healthy,
-    /// Runs, but never passes its health check.
     NeverHealthy,
-    /// Exits as soon as it has booted.
     Exits,
-    /// Healthy once booted, then fails this long after it started.
     BreaksAfter(Duration),
     BuildFails,
     StartFails,
-    /// Its in-place services restart in a loop once booted.
     WorkerCrashes,
-    /// Its in-place services run but never report healthy.
     WorkerHangs,
-    /// Its migration job exits with an error.
     JobFails,
 }
 
-/// The in-place services as last replaced.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Applied {
-    /// The release they were replaced with.
     pub by: Sha,
     pub started: Time,
 }
@@ -51,29 +35,18 @@ pub struct Applied {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct World {
     pub now: Time,
-    /// Releases not listed here are `Healthy`.
     pub behaviours: BTreeMap<Sha, Behaviour>,
     pub built: BTreeSet<Sha>,
     pub instances: BTreeMap<Sha, Instance>,
     pub routed: Option<Sha>,
     pub verdicts: BTreeMap<Sha, Verdict>,
-    /// The releases with a verdict, in the order they were last recorded.
     pub history: Vec<Sha>,
-    /// What each release's services printed, and what its build printed
-    /// under the name `build`.
     pub logs: BTreeMap<Sha, BTreeMap<String, Vec<String>>>,
-    /// What a release's service prints in place of the stock lines, for a
-    /// scenario whose clue is in the logs.
     pub says: BTreeMap<Sha, BTreeMap<String, Vec<String>>>,
-    /// When set, every runtime call fails as unreachable.
     pub runtime_down: bool,
     pub in_place: Option<Applied>,
-    /// Releases whose in-place services are identical to one another.
-    /// Every other release has in-place services of its own.
     pub same_in_place: BTreeSet<Sha>,
-    /// When set, the in-place services fail whatever release they belong to.
     pub in_place_down: bool,
-    /// The releases whose jobs ran, in order.
     pub jobs_run: Vec<Sha>,
 }
 
@@ -98,7 +71,6 @@ impl World {
         }
     }
 
-    /// What tells one release's in-place services from another's.
     fn definition<'a>(&self, sha: &'a Sha) -> Option<&'a Sha> {
         (!self.same_in_place.contains(sha)).then_some(sha)
     }
@@ -121,7 +93,6 @@ impl World {
     }
 }
 
-/// A handle on the world. Clones share it.
 #[derive(Clone)]
 pub struct Sim(Rc<RefCell<World>>);
 
@@ -145,7 +116,6 @@ impl Sim {
         })))
     }
 
-    /// Carry on from a world that was saved earlier.
     pub fn resume(world: World) -> Self {
         Sim(Rc::new(RefCell::new(world)))
     }

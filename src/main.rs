@@ -22,7 +22,6 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli) -> Result<Output, Failure> {
-    // A scenario's fake server stands in for this one.
     if let Some(world) = std::env::var_os(scenario::VARIABLE) {
         let line: Vec<String> = std::env::args().skip(1).collect();
         return Ok(scenario::run(
@@ -34,7 +33,6 @@ fn run(cli: &Cli) -> Result<Output, Failure> {
     let config = Config::load()?;
     let here = Path::new(".");
     if matches!(cli.command, Command::Daemon) {
-        // Every stage, unless one is named.
         let named: Vec<&str> = match &cli.stage {
             Some(stage) => vec![stage],
             None => config.stages.keys().map(String::as_str).collect(),

@@ -1,12 +1,3 @@
-//! Set up an agent scenario, or score one an agent has finished.
-//!
-//!     cargo run --example scenario -- new broken-release /tmp/run1
-//!     cargo run --example scenario -- score /tmp/run1/world.json answer.txt
-//!
-//! `new` prints the task to give the agent, the repository to start it in
-//! and the value of `FUNADE_WORLD` that makes `funade` talk to the scenario.
-//! `score` takes the file holding what the agent said when it finished.
-
 use std::path::Path;
 use std::{env, fs};
 

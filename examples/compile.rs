@@ -1,8 +1,3 @@
-//! Compile a release folder from files on disk.
-//!
-//!     docker compose -p shop-prod config --no-interpolate --format json > config.json
-//!     cargo run --example compile -- shop prod <sha> config.json out/ [Caddyfile]
-
 use std::{env, fs, path::Path};
 
 use funade::compile::{Source, compile};

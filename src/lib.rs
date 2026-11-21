@@ -1,9 +1,3 @@
-//! Funade: deploy to a server you own. One command.
-//!
-//! The engine is one pure decision function, [`reconcile::next`], called in a
-//! loop by [`engine::Engine`]. It talks to the server only through the traits
-//! in [`ports`], so it never names Docker or Caddy.
-
 pub mod adapters;
 pub mod cli;
 pub mod command;

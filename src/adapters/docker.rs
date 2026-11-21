@@ -1,13 +1,3 @@
-//! Docker with Compose.
-//!
-//! Compose parses Compose: the input here is the output of
-//! `docker compose -p <app>-<stage> config --no-interpolate --format json`,
-//! so Funade never implements the Compose spec and secrets stay as `${NAME}`.
-//!
-//! The output is one complete Compose file per release, run as two projects:
-//! a lasting one for the services replaced in place, and one per release for
-//! the services that roll out beside their old copy.
-
 mod runtime;
 
 use std::collections::BTreeSet;
@@ -20,40 +10,31 @@ use crate::release::{CompileError, Emitted, Facts, File, Release, Rollout, Servi
 
 pub const COMPOSE_FILE: &str = "compose.json";
 
-/// On every container: which app and stage it belongs to.
 pub const APP_LABEL: &str = "funade.app";
 pub const STAGE_LABEL: &str = "funade.stage";
-/// On routed services only: the release the container belongs to.
 pub const RELEASE_LABEL: &str = "funade.release";
-/// On jobs only.
 pub const JOB_LABEL: &str = "funade.job";
 
 const COMPLETED: &str = "service_completed_successfully";
 
-/// The project that holds the services replaced in place. It outlives releases.
 pub fn lasting_project(target: &Target) -> String {
     format!("{}-{}", target.app(), target.stage())
 }
 
-/// The project that holds this release's side-by-side services.
 pub fn release_project(target: &Target) -> String {
     format!("{}-{}", lasting_project(target), target.sha().short())
 }
 
-/// The network every release of a stage shares with the proxy.
 pub fn network(target: &Target) -> String {
     format!("funade-{}", lasting_project(target))
 }
 
-/// Where the proxy reaches a side-by-side service of this release.
 pub fn address(target: &Target, service: &str, port: u16) -> String {
     format!("{}-{service}-1:{port}", release_project(target))
 }
 
 pub fn facts(config: &Value) -> Result<Vec<Facts>, CompileError> {
     let services = services(config)?;
-    // Compose's own way of saying "this one is a job": something depends on
-    // it with `condition: service_completed_successfully`.
     let awaited: BTreeSet<&str> = services
         .values()
         .filter_map(|service| service.get("depends_on")?.as_object())
@@ -79,7 +60,6 @@ pub fn emit(config: &Value, release: &Release) -> Result<Emitted, CompileError> 
     let mut file = config.as_object().ok_or_else(not_compose)?.clone();
     let mut by_hand = vec![format!("docker network create {}", network(target))];
 
-    // The project name comes from the command line, so one file serves both projects.
     file.remove("name");
 
     if let Some(extra) = networks(&file).find(|name| *name != "default") {
@@ -92,7 +72,6 @@ pub fn emit(config: &Value, release: &Release) -> Result<Emitted, CompileError> 
         json!({"default": {"name": network(target), "external": true}}),
     );
 
-    // Volumes belong to the stage, not to a release, so no project owns them.
     if let Some(volumes) = file.get_mut("volumes").and_then(Value::as_object_mut) {
         for (key, volume) in volumes {
             let name = match volume.get("name").and_then(Value::as_str) {
@@ -115,20 +94,15 @@ pub fn emit(config: &Value, release: &Release) -> Result<Emitted, CompileError> 
             .ok_or_else(not_compose)?;
         label(entry, target, service.rollout)?;
         if entry.contains_key("build") {
-            // A rebuild of the same commit gives a different image, so a
-            // release is pinned to the image built for it.
             let image = format!("{}-{}:{}", target.app(), service.name, target.sha());
             entry.insert("image".into(), image.into());
         }
         if service.rollout == Rollout::Beside {
-            // Either of these would stop a second copy from starting.
             entry.remove("ports");
             entry.remove("container_name");
         }
     }
 
-    // Starting an in-place service starts what it depends on, in the lasting
-    // project. A routed service must never end up there.
     let routed = names(release.routed());
     for service in release.in_place() {
         let on = all[&service.name]
@@ -173,17 +147,14 @@ pub fn emit(config: &Value, release: &Release) -> Result<Emitted, CompileError> 
     })
 }
 
-/// The services of an emitted Compose file, by how they roll out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Halves {
     pub routed: Vec<String>,
     pub in_place: Vec<String>,
     pub jobs: Vec<String>,
-    /// The volumes the file expects to exist.
     pub volumes: Vec<String>,
 }
 
-/// Read back what `emit` decided. The file is the only record of it.
 pub fn halves(file: &Value) -> Result<Halves, CompileError> {
     let mut halves = Halves::default();
     for (name, service) in services(file)? {
@@ -207,7 +178,6 @@ pub fn halves(file: &Value) -> Result<Halves, CompileError> {
     Ok(halves)
 }
 
-/// The variables the file leaves for the environment to fill in, sorted.
 pub fn variables(config: &Value) -> Vec<String> {
     let text = config.to_string();
     let mut names: Vec<String> = text
@@ -239,9 +209,6 @@ fn label(
     let labels = labels.as_object_mut().ok_or_else(not_compose)?;
     labels.insert(APP_LABEL.into(), target.app().into());
     labels.insert(STAGE_LABEL.into(), target.stage().into());
-    // Compose recreates a container when its definition changes. A service
-    // replaced in place carries no release label, so a deploy that does not
-    // touch it leaves it running.
     match rollout {
         Rollout::Beside => labels.insert(RELEASE_LABEL.into(), target.sha().as_str().into()),
         Rollout::Job => labels.insert(JOB_LABEL.into(), "true".into()),
@@ -273,7 +240,6 @@ fn list<'a>(service: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
         .flatten()
 }
 
-/// Published ports first, then ports that are only exposed.
 fn ports(name: &str, service: &Value) -> Result<Vec<u16>, CompileError> {
     let published = list(service, "ports").map(|port| port.get("target").unwrap_or(port));
     published
@@ -291,8 +257,6 @@ fn ports(name: &str, service: &Value) -> Result<Vec<u16>, CompileError> {
         .collect()
 }
 
-/// A named volume or a writable folder of the server. A read-only mount is
-/// configuration, and two copies can share it.
 fn keeps_data(volume: &Value) -> bool {
     let read_only = volume.get("read_only").and_then(Value::as_bool) == Some(true);
     match volume.get("type").and_then(Value::as_str) {

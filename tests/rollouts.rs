@@ -1,5 +1,3 @@
-//! Whole rollouts, played against the fake server.
-
 mod common;
 
 use std::time::Duration;
@@ -20,7 +18,6 @@ fn live(sim: &Sim) -> Option<Sha> {
     sim.world().routed.clone()
 }
 
-/// The release whose in-place services are in place.
 fn in_place(sim: &Sim) -> Option<Sha> {
     sim.world()
         .in_place
@@ -28,7 +25,6 @@ fn in_place(sim: &Sim) -> Option<Sha> {
         .map(|applied| applied.by.clone())
 }
 
-/// A server where `a` has been live long enough to have passed.
 fn serving_a() -> Sim {
     let sim = Sim::new();
     settle(&engine(&sim), &sim, &sha("a"));

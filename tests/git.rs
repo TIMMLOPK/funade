@@ -1,5 +1,3 @@
-//! What a stage wants, read from real git repositories.
-
 mod command;
 
 use std::fs;
@@ -12,7 +10,6 @@ use funade::model::Sha;
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
-/// A fresh folder for one test.
 fn folder() -> PathBuf {
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     let name = format!("git-{}-{n}", std::process::id());
@@ -22,7 +19,6 @@ fn folder() -> PathBuf {
     dir
 }
 
-/// A repository with one commit on `main`.
 fn repository(dir: &Path) -> Sha {
     fs::create_dir_all(dir).unwrap();
     sh(dir, "git", &["init", "-q", "-b", "main"]);
@@ -63,7 +59,6 @@ fn stage_wants_the_head_of_its_branch_as_soon_as_it_is_pushed() {
 
     assert_eq!(host::want(&stage).unwrap().sha, first);
     let second = commit(&stage.repo, "second");
-    // No fetch is needed: the commits are already in the repository.
     host::fetch(&stage).unwrap();
     assert_eq!(host::want(&stage).unwrap().sha, second);
 }
@@ -73,7 +68,6 @@ fn fetching_follows_a_remote_without_touching_the_repositorys_branches() {
     let dir = folder();
     let origin = dir.join("origin");
     let first = repository(&origin);
-    // A bare clone does not follow its origin's branches by itself.
     let server = dir.join("server.git");
     sh(
         &dir,
@@ -82,7 +76,6 @@ fn fetching_follows_a_remote_without_touching_the_repositorys_branches() {
     );
     let stage = stage(&dir, server.clone(), Some("origin"));
 
-    // Nothing is known until the first fetch, and the error says why.
     let error = host::want(&stage).unwrap_err().to_string();
     assert!(
         error.contains("has not been fetched from `origin`"),

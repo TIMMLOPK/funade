@@ -1,5 +1,3 @@
-//! The commands that pick a release: `rollback` and `logs`.
-
 mod common;
 
 use common::{engine, settle, sha};
@@ -11,7 +9,6 @@ use funade::model::Sha;
 use funade::sim::{Behaviour, Sim};
 use serde_json::json;
 
-/// Deploy each release in turn and let the loop finish with it.
 fn deployed(sim: &Sim, releases: &[&str]) {
     let engine = engine(sim);
     for release in releases {
@@ -43,7 +40,6 @@ fn rollback_after_a_rollback_and_a_new_deploy_returns_to_what_was_live() {
     settle(&engine, &sim, &to);
 
     deployed(&sim, &["c"]);
-    // `a` was live before `c`, though `b` passed later than `a` first did.
     assert_eq!(rollback_target(&engine, None).unwrap(), sha("a"));
 }
 
@@ -65,7 +61,6 @@ fn rollback_to_a_release_that_failed_is_refused_and_names_the_choices() {
     let failure = rollback_target(&engine, Some("zzz")).unwrap_err();
     assert_eq!(failure.code, Code::Refused);
 
-    // The only release that passed is the live one.
     let failure = rollback_target(&engine, None).unwrap_err();
     assert_eq!(failure.code, Code::Refused);
 }
@@ -140,7 +135,6 @@ fn logs_of_a_failed_build_are_its_build_output() {
 fn logs_refuse_what_is_not_there() {
     let sim = Sim::new();
     let engine = engine(&sim);
-    // Nothing is live and no release is named.
     assert_eq!(
         logs(&engine, None, None, false, false).unwrap_err().code,
         Code::Refused

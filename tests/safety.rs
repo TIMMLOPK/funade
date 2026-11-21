@@ -1,8 +1,3 @@
-//! The safety promises, checked on thousands of random servers.
-//!
-//! Each run starts from an arbitrary, possibly nonsensical server state,
-//! changes what git wants a few times, and checks every step the loop takes.
-
 mod common;
 
 use std::time::Duration;
@@ -81,7 +76,6 @@ fn any_server(rng: &mut Rng) -> Sim {
         if rng.chance(20) {
             world.routed = Some(sha.clone());
         }
-        // Some deploys do not touch the in-place services at all.
         if rng.chance(40) {
             world.same_in_place.insert(sha);
         }
@@ -100,9 +94,6 @@ fn any_server(rng: &mut Rng) -> Sim {
     sim
 }
 
-/// The four promises in `reconcile.rs`, plus: only the wanted release is ever
-/// built or started, a failed release is never built, started or put in
-/// place, and jobs run exactly for releases that have not passed.
 fn check(action: &Action, want: &Sha, seen: &Seen) {
     let live = seen.routed.as_ref();
     match action {
@@ -141,8 +132,6 @@ fn check(action: &Action, want: &Sha, seen: &Seen) {
                 live.is_none_or(|live| live == sha || seen.verdict(live).is_some()),
                 "replaced the in-place services under a release still on trial"
             );
-            // The in-place services follow the wanted release, or the live
-            // one once the wanted release has failed.
             if seen.failed(want) {
                 assert_eq!(
                     Some(sha),
@@ -160,7 +149,6 @@ fn check(action: &Action, want: &Sha, seen: &Seen) {
     }
 }
 
-/// Run the loop for `span` of fake time, checking every step.
 fn run(sim: &Sim, want: &Sha, span: Duration, seed: u64) {
     let engine = engine(sim);
     let end = sim.now().plus(span);
@@ -200,21 +188,16 @@ fn loop_is_safe_and_converges_from_any_server() {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let sim = any_server(&mut rng);
 
-        // Pushes and rollbacks arrive at random moments, and the database
-        // goes down and comes back for reasons of its own.
         for _ in 0..rng.below(4) {
             let want = rng.sha();
             sim.world().in_place_down = rng.chance(15);
             run(&sim, &want, Duration::from_secs(rng.below(300)), seed);
         }
 
-        // Then git stops moving, and the loop must come to rest.
         let want = rng.sha();
         run(&sim, &want, Duration::from_secs(1200), seed);
         assert_at_rest(&sim, &want, seed);
 
-        // Whatever state that left, a new release that works ends up live,
-        // alone, with a pass on record and its in-place services in place.
         sim.world().in_place_down = false;
         let fresh = sha("fresh");
         run(&sim, &fresh, Duration::from_secs(1200), seed);

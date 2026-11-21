@@ -1,8 +1,3 @@
-//! Turn the repository at one commit into a folder of plain files.
-//!
-//! The same input always gives the same bytes, so a plan is a text diff
-//! between two folders. Nothing in the folder needs Funade to run.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -12,18 +7,14 @@ use crate::release::{CompileError, File, Release, Target, classify};
 
 pub const RUN_FILE: &str = "RUN.md";
 
-/// The repository's files at one commit.
 pub struct Source<'a> {
-    /// The output of `docker compose config`, as the Docker adapter asks for it.
     pub compose: &'a Value,
-    /// The repository's Caddyfile. Without one, nothing takes traffic.
     pub caddyfile: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Compiled {
     pub release: Release,
-    /// The release folder, sorted by path.
     pub files: Vec<File>,
 }
 
