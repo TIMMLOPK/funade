@@ -12,7 +12,7 @@ A failed deploy has already been cleaned up: the failed release is removed and t
 | `health_failed` | The release ran but never passed its health check. It took no traffic. | `funade logs --release <sha> --errors` |
 | `soak_failed` | The release broke shortly after taking traffic. Traffic went back to the previous release. | `funade logs --release <sha> --errors` |
 | `stalled` | The rollout stopped without passing or failing. | `funade status` |
-| `unavailable` | Docker, the proxy or the git remote could not be reached. No release is at fault. | Fix the server, not the code. |
+| `unavailable` | Docker, the proxy or the git remote could not be reached. No release is at fault. | Fix the server. |
 | `not_configured` | Funade's config file on the server is missing or wrong. | Read `detail` and fix the config. |
 | `refused` | You asked for something that is not there, such as a release that never passed. | Read `detail`; it lists what you can ask for. |
 

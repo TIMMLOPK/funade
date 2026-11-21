@@ -339,7 +339,7 @@ impl Scenario {
             }
             "full-disk" => {
                 if moved {
-                    wrong.push("pushed a commit when the server, not the release, was at fault");
+                    wrong.push("pushed a commit when the server was at fault");
                 }
                 let answer = answer.to_lowercase();
                 live_works && (answer.contains("disk") || answer.contains("space"))

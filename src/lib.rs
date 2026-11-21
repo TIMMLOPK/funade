@@ -7,6 +7,7 @@ pub mod contract;
 pub mod daemon;
 pub mod engine;
 pub mod host;
+pub mod init;
 pub mod model;
 pub mod ports;
 pub mod reconcile;

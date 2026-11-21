@@ -3,7 +3,7 @@ title: Configuration
 description: The config file that tells Funade about your server.
 ---
 
-Funade reads one JSON file, from the path in `FUNADE_CONFIG` or from `/etc/funade/config.json`.
+Funade reads one JSON file, from the path in `FUNADE_CONFIG` or from `/etc/funade/config.json`. `funade init` writes it; edit it by hand to add stages or change the timers.
 
 ```json
 {

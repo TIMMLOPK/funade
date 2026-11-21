@@ -49,6 +49,9 @@ fn on_server(command: &Command, stage: &Stage, engine: &Engine) -> Result<Output
             return Err(Failure::refused("`plan` is not built yet"));
         }
         Command::Daemon => return Err(Failure::refused("the daemon is not a one-stage command")),
+        Command::Init { .. } => {
+            return Err(Failure::refused("init sets up a server"));
+        }
         Command::Deploy => {
             let _held = host::lock(stage)?;
             host::fetch(stage)?;

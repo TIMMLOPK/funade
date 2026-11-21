@@ -8,6 +8,7 @@ use funade::command::{self, Output};
 use funade::config::Config;
 use funade::contract::Failure;
 use funade::daemon;
+use funade::init::{self, Setup};
 use funade::scenario;
 
 fn main() -> ExitCode {
@@ -29,6 +30,10 @@ fn run(cli: &Cli) -> Result<Output, Failure> {
             &cli.command,
             line.join(" "),
         ));
+    }
+    if let Command::Init { app, branch, repo } = &cli.command {
+        let setup = Setup::new(app, cli.stage.as_deref(), branch, repo.as_deref());
+        return Ok(init::run_on(&setup, &init::Server)?.into());
     }
     let config = Config::load()?;
     let here = Path::new(".");

@@ -108,7 +108,7 @@ pub fn classify(
             return Err(CompileError::UnknownService(name.clone()));
         };
         let problem = if facts.runs_to_completion {
-            "other services wait for it to finish, so it is a job and not a server"
+            "other services wait for it to finish, so it is a job"
         } else if facts.ports.is_empty() {
             "it declares no port to send traffic to"
         } else if facts.keeps_data {

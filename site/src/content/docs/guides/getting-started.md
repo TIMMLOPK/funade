@@ -1,34 +1,36 @@
 ---
 title: Getting started
-description: Install Funade on your server and write its config file.
+description: Install Funade on your server and push your app to it.
 ---
 
-Funade runs on the server that hosts your app. It needs Docker with Compose, a git repository that holds the commits to deploy, and a Caddy container to route traffic.
+Funade runs on the server that hosts your app. It needs Docker with Compose, git and systemd. `init` sets up the rest: a git repository for the commits to deploy, and a Caddy container to route traffic.
 
-## Install
+#### Install
 
-From a checkout of the Funade repository:
+Build Funade for the server, from a checkout of the Funade repository, and copy the binary to the server. Then run, as root on the server:
 
 ```sh
-cargo install --path .
+./funade init shop
 ```
 
-## Configure
+`init` installs the binary at `/usr/local/bin/funade`, creates the bare git repository `/srv/git/shop.git`, writes the [config file](/reference/configuration/), starts the Caddy proxy on ports 80 and 443, and installs and starts the `funade` daemon. It is safe to run again: it changes only what is missing or out of date, and restarts the daemon only when something changed.
 
-On the server, write `/etc/funade/config.json`, or point `FUNADE_CONFIG` at another path:
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--branch <name>` | `main` | The branch the stage deploys. |
+| `--stage <name>` | `prod` | The stage's name. |
+| `--repo <path>` | `/srv/git/<app>.git` | Where the app's git repository lives. |
 
-```json
-{
-  "app": "shop",
-  "repo": "/srv/git/shop.git",
-  "proxy": {"dir": "/etc/funade/proxy", "container": "funade-caddy"},
-  "stages": {"prod": {"branch": "main"}}
-}
+The reply ends with the commands to run in your app's repository on your machine:
+
+```sh
+git remote add funade root@your-server:/srv/git/shop.git
+git push funade main
 ```
 
-Each stage deploys the head of its branch. See [Configuration](/reference/configuration/) for every field.
+Each push to the stage's branch is deployed by the daemon.
 
-## Prepare your app
+ Prepare your app
 
 - Your repository has a Compose file that describes its services.
 - A service takes traffic only if the repository's `Caddyfile` imports `funade/<service>.caddy`.

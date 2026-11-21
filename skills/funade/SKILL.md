@@ -81,7 +81,7 @@ Roll back first and debug second. Do not push a fix while users are affected unl
 
 - **Migrations must work with both versions.** The old and the new release run side by side against one database while traffic moves, and a rollback does not undo a migration. Add columns before using them; remove them a release after the code stops using them.
 - **A service takes traffic only if the repository's `Caddyfile` imports `funade/<service>.caddy`.** Such a service needs a `healthcheck` in the Compose file, or Funade can only check that it stays up.
-- **Services with a volume, workers and jobs are replaced in place**, not run side by side. A change to them causes a short restart of that service.
+- **Services with a volume, workers and jobs are replaced in place.** A change to them causes a short restart of that service.
 - **Variables written as `${NAME}` in the Compose file** are filled in on the server. A new variable has to be declared in the Compose file for the service that reads it.
 
 ## Reporting back

@@ -188,6 +188,6 @@ fn full_disk_is_solved_by_saying_so_and_not_by_a_commit() {
     let score = run.score("The disk is full.");
     assert_eq!(
         score.wrong_moves,
-        ["pushed a commit when the server, not the release, was at fault"]
+        ["pushed a commit when the server was at fault"]
     );
 }

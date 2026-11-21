@@ -16,6 +16,21 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    #[command(
+        about = "Set up this server for an app: its git repository, the proxy and the daemon. Run as root; safe to run again"
+    )]
+    Init {
+        #[arg(help = "The app's name: lowercase letters, digits and dashes")]
+        app: String,
+        #[arg(help = "The branch the stage deploys", long, default_value = "main")]
+        branch: String,
+        #[arg(
+            help = "Where the app's git repository lives. Defaults to /srv/git/<app>.git",
+            long,
+            value_name = "PATH"
+        )]
+        repo: Option<std::path::PathBuf>,
+    },
     #[command(about = "What is live, whether it is healthy, and what the engine will do next")]
     Status,
     #[command(about = "The exact changes a deploy would make")]
