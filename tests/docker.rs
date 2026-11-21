@@ -1,13 +1,3 @@
-//! The engine driving real containers, end to end.
-//!
-//! Needs a running Docker and pulls `caddy:2` and `busybox:1.36`. It takes
-//! about two minutes, so it does not run by default:
-//!
-//!     cargo test --test docker -- --ignored --nocapture
-//!
-//! It deploys a small app (a web service behind Caddy, a worker, a migration
-//! job and a database on a volume) from a git repository it creates, and
-//! checks what a visitor would see at each step.
 mod command;
 
 use std::fs;
@@ -114,7 +104,6 @@ impl Bed {
         )
         .unwrap();
 
-        // The proxy's own Caddyfile is the server owner's, written once.
         fs::write(proxy.join("Caddyfile"), "import sites/*/Caddyfile\n").unwrap();
         let mount = format!("{}:/etc/caddy", proxy.display());
         sh(
@@ -145,7 +134,6 @@ impl Bed {
                 container: PROXY.into(),
             },
         };
-        // The same server as the `funade` binary is told about it.
         let config = serde_json::json!({
             "app": APP,
             "repo": repo,
@@ -167,7 +155,6 @@ impl Bed {
         }
     }
 
-    /// Start the daemon. It stops when the value is dropped.
     fn daemon(&self) -> Daemon {
         let child = std::process::Command::new(env!("CARGO_BIN_EXE_funade"))
             .arg("daemon")
@@ -178,7 +165,6 @@ impl Bed {
         Daemon(child)
     }
 
-    /// Run the real binary and read its reply.
     fn funade(&self, args: &[&str]) -> serde_json::Value {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_funade"))
             .args(args)
@@ -192,7 +178,6 @@ impl Bed {
         reply
     }
 
-    /// Commit a version of the app. An unhealthy one has no `/healthz`.
     fn commit(&self, version: &str, healthy: bool) -> Sha {
         let www = self.repo.join("www");
         fs::create_dir_all(&www).unwrap();
@@ -211,7 +196,6 @@ impl Bed {
         Engine::new(host::ports(self.stage.clone()).unwrap(), POLICY)
     }
 
-    /// What a visitor gets.
     fn visit(&self) -> String {
         sh(&self.repo, "curl", &["-s", "-m", "3", URL])
     }
@@ -242,7 +226,6 @@ impl Bed {
         log.lines().map(str::to_owned).collect()
     }
 
-    /// The releases with routed containers on the server.
     fn releases_running(&self) -> Vec<String> {
         let listed = sh(
             &self.repo,
@@ -262,8 +245,6 @@ impl Bed {
         releases
     }
 
-    /// Run the loop as the daemon would until it has been idle for longer
-    /// than the soak window.
     fn settle(&self, engine: &Engine, want: &Sha) -> Vec<Action> {
         let mut steps = Vec::new();
         let mut idle = 0;
@@ -292,7 +273,6 @@ impl Drop for Daemon {
     }
 }
 
-/// Wait for something the daemon should bring about.
 fn eventually(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
     for _ in 0..seconds {
         if done() {
@@ -317,7 +297,6 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
     let worker = format!("{APP}-prod-worker-1");
     let db = format!("{APP}-prod-db-1");
 
-    // A first deploy, from an empty server to a page behind the proxy.
     let a = bed.commit("a", true);
     let outcome = engine.deploy(&a).unwrap();
     assert_eq!(
@@ -330,8 +309,6 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
     assert_eq!(bed.visit(), "version a");
     let db_container = bed.inspect(&db, "{{.Id}}");
 
-    // A release whose health check never passes takes no traffic, and the
-    // worker it replaced is put back.
     let b = bed.commit("b", false);
     let outcome = engine.deploy(&b).unwrap();
     assert_eq!(
@@ -349,7 +326,6 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
         format!("{APP}-worker:{a}")
     );
 
-    // Its containers are gone, and what they printed is not.
     let reply = bed.funade(&["logs", "--release", b.short()]);
     assert_eq!(reply["release"], b.as_str());
     let services: Vec<&str> = reply["logs"]
@@ -361,12 +337,10 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
     assert_eq!(services, ["migrate", "web", "worker"]);
     let reply = bed.funade(&["logs", "--release", b.as_str(), "--build"]);
     assert!(!reply["logs"][0]["lines"].as_array().unwrap().is_empty());
-    // With no release named, the logs are the live release's.
     let reply = bed.funade(&["logs", "web"]);
     assert_eq!(reply["release"], a.as_str());
     assert_eq!(reply["logs"].as_array().unwrap().len(), 1);
 
-    // A good release takes over, and the old one is retired after the soak.
     let c = bed.commit("c", true);
     let outcome = engine.deploy(&c).unwrap();
     assert_eq!(
@@ -389,8 +363,6 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
     );
     assert_eq!(bed.migrations(), ["version a", "version b", "version c"]);
 
-    // A rollback goes back through the gate and does not migrate again.
-    // With no release named it skips `b`, which failed.
     let reply = bed.funade(&["rollback"]);
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(reply["sha"], a.as_str());
@@ -399,7 +371,6 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
     assert_eq!(status["want"], a.as_str());
     assert_eq!(status["pinned"], true);
     assert_eq!(status["live"], a.as_str());
-    // Retiring `c` is left for the daemon, and `status` says so.
     assert_eq!(status["pending"], "retire", "{status}");
     assert_eq!(bed.visit(), "version a");
     assert_eq!(
@@ -412,15 +383,11 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
         format!("{APP}-worker:{a}")
     );
 
-    // From here the daemon is in charge. It finishes what the rollback
-    // left: the release that was rolled away from is retired.
     let daemon = bed.daemon();
     eventually("retire the release rolled away from", 30, || {
         bed.releases_running() == [a.as_str()]
     });
 
-    // A commit on the branch is all it takes to deploy, and it ends the
-    // rollback's pin.
     let d = bed.commit("d", true);
     eventually("deploy a new commit", 120, || bed.visit() == "version d");
     eventually("retire the previous release", 60, || {
@@ -431,7 +398,6 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
     assert_eq!(status["pinned"], false);
     assert_eq!(status["settled"], true, "{status}");
 
-    // A broken commit is refused with nobody watching, and cleaned up.
     let e = bed.commit("e", false);
     let verdict = bed.stage.root.join("verdicts").join(e.as_str());
     eventually("refuse a broken commit", 120, || verdict.is_file());
@@ -447,7 +413,6 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
     );
     drop(daemon);
 
-    // Through all of it, the database was never restarted.
     assert_eq!(bed.inspect(&db, "{{.Id}}"), db_container);
     assert_eq!(bed.inspect(&db, "{{.RestartCount}}"), "0");
 }

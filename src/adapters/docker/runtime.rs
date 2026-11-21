@@ -1,6 +1,3 @@
-//! Docker as the engine's runtime: every step is a `docker` command a person
-//! could type, and everything it reports is read back from Docker itself.
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -20,40 +17,30 @@ use crate::model::{Health, InPlace, Instance, JobState, Jobs, Log, RunState, Sha
 use crate::ports::{PortError, Probe, Result, Runtime};
 use crate::release::{CompileError, Target};
 
-/// How long a container with no health check of its own must stay up before
-/// it counts as healthy.
 const STEADY: Duration = Duration::from_secs(5);
 
-/// How many of a service's last lines are read, and kept when it is removed.
 const KEPT: &str = "1000";
 
 pub struct Docker {
     stage: Stage,
-    /// The routed containers as `running` last saw them, for the probe.
     routed: RefCell<Vec<Container>>,
-    /// What `docker compose config --hash` says a release's services should
-    /// be, kept until the stage's variables change.
     hashes: RefCell<BTreeMap<Sha, (Option<SystemTime>, Hashes)>>,
 }
 
 type Hashes = BTreeMap<String, String>;
 
-/// One container of the stage, as `docker inspect` describes it.
 #[derive(Clone, Debug)]
 struct Container {
     name: String,
     image: String,
     service: String,
-    /// Set on routed services.
     release: Option<Sha>,
     job: bool,
-    /// Compose's hash of the service definition the container was made from.
     hash: String,
     status: String,
     restarting: bool,
     exit_code: i64,
     started: Option<Time>,
-    /// Docker's own verdict, when the service declares a health check.
     health: Option<String>,
 }
 
@@ -76,7 +63,6 @@ impl Container {
         })
     }
 
-    /// Up, or about to be. A restart loop counts as down.
     fn up(&self) -> bool {
         matches!(self.status.as_str(), "running" | "created") && !self.restarting
     }
@@ -89,7 +75,6 @@ impl Container {
             Some("healthy") => Health::Passing,
             Some("unhealthy") => Health::Failing,
             Some(_) => Health::Unknown,
-            // No health check declared: staying up is the check.
             None => match self.started {
                 Some(started) if self.status == "running" && now >= started.plus(STEADY) => {
                     Health::Passing
@@ -100,8 +85,6 @@ impl Container {
     }
 }
 
-/// The container of `service` that was made from the definition `hashes`
-/// expects, when there is one.
 fn find<'a>(among: &[&'a Container], service: &str, hashes: &Hashes) -> Option<&'a Container> {
     among
         .iter()
@@ -109,8 +92,6 @@ fn find<'a>(among: &[&'a Container], service: &str, hashes: &Hashes) -> Option<&
         .copied()
 }
 
-/// A set of containers judged as one: down if any is down, healthy only if
-/// all are.
 fn judge<'a>(containers: impl IntoIterator<Item = &'a Container>) -> (RunState, Health, Time) {
     let now = host::now();
     let mut state = RunState::Running;
@@ -154,9 +135,6 @@ impl Docker {
         run("docker", &all, dir)
     }
 
-    /// The release an in-place container belongs to, when the release built
-    /// its image. A container on someone else's image belongs to whichever
-    /// releases declare it the same way.
     fn owner(&self, container: &Container) -> Option<Sha> {
         let built = format!("{}-{}:", self.stage.app, container.service);
         container.image.strip_prefix(&built).map(Sha::new)
@@ -171,9 +149,6 @@ impl Docker {
         Ok(printed.lines().map(str::to_owned).collect())
     }
 
-    /// Keep a container's last lines before it is removed. A failed release
-    /// is removed straight away, and its logs are how anyone finds out why.
-    /// Not being able to keep them is no reason to leave it running.
     fn keep(&self, sha: &Sha, container: &Container) {
         let Ok(lines) = self.printed(container) else {
             return;
@@ -232,7 +207,6 @@ impl Docker {
         )
     }
 
-    /// Every container of this stage, routed and in-place alike.
     fn containers(&self) -> Result<Vec<Container>> {
         let root = &self.stage.root;
         let app = format!("label={APP_LABEL}={}", self.stage.app);
@@ -248,8 +222,6 @@ impl Docker {
         }
         let mut args = vec!["inspect"];
         args.extend(ids);
-        // A container can vanish between the two commands. That is a reason
-        // to look again, not a failure of anything.
         let inspected = run("docker", &args, root).map_err(|e| match e {
             PortError::Failed(detail) => PortError::Unavailable(detail),
             other => other,
@@ -266,7 +238,6 @@ impl Docker {
         halves(&file).map_err(refused)
     }
 
-    /// The hash each service of a release would get in the lasting project.
     fn hashes(&self, sha: &Sha) -> Result<Hashes> {
         let stamp = self
             .stage
@@ -293,7 +264,6 @@ impl Docker {
         Ok(hashes)
     }
 
-    /// Create what the Compose file declares as external.
     fn prepare(&self, target: &Target, volumes: &[String]) -> Result<()> {
         let root = &self.stage.root;
         let ensure = |kind: &str, name: &str| match run("docker", &[kind, "inspect", name], root) {
@@ -307,16 +277,12 @@ impl Docker {
 }
 
 impl Runtime for Docker {
-    /// Check out the commit, compile its release folder and build its images.
-    /// The folder appears under `releases/` only once all of that worked.
     fn build(&self, sha: &Sha) -> Result<()> {
         let mut printed = String::new();
         let result = self.build_release(sha, &mut printed);
         if let Err(error) = &result {
             printed.push_str(&format!("{error}\n"));
         }
-        // Kept whether or not it worked: a failed build has no release
-        // folder, and what it printed is all there is to go on.
         let file = self.stage.build_log(sha);
         let _ = fs::create_dir_all(file.parent().expect("a build log has a folder"));
         let _ = fs::write(file, printed);
@@ -377,8 +343,6 @@ impl Runtime for Docker {
         self.prepare(&target, &halves.volumes)?;
 
         let mut services: Vec<&str> = halves.in_place.iter().map(String::as_str).collect();
-        // Putting back a release that passed must not run its migrations
-        // again, nor wait on them: hence no jobs and no dependencies.
         let mut args = vec![
             "-f",
             COMPOSE_FILE,
@@ -391,7 +355,6 @@ impl Runtime for Docker {
             Jobs::Run => services.extend(halves.jobs.iter().map(String::as_str)),
             Jobs::Skip => args.push("--no-deps"),
         }
-        // What is about to be replaced was built by another release.
         for container in self.containers()? {
             match self.owner(&container) {
                 Some(owner) if container.release.is_none() && owner != *sha => {
@@ -403,7 +366,6 @@ impl Runtime for Docker {
 
         let project = lasting_project(&target);
         if services.is_empty() {
-            // `up` with no services named would start every service.
             return self
                 .compose(&project, &self.stage.root, &["down", "--remove-orphans"])
                 .map(drop);
@@ -420,7 +382,6 @@ impl Runtime for Docker {
         let mut matches = BTreeSet::new();
         let mut job_states = BTreeMap::new();
         for sha in releases {
-            // A release that is not built yet matches nothing.
             if !self.stage.release(sha).is_dir() {
                 continue;
             }
@@ -466,8 +427,6 @@ impl Runtime for Docker {
     }
 
     fn logs(&self, sha: &Sha) -> Result<Vec<Log>> {
-        // The in-place services nobody built, such as a database, count as
-        // this release's while they are as it declares them.
         let shared = self.in_place(&BTreeSet::from([sha.clone()]))?;
         let shared = shared.matches.contains(sha);
         let mut logs: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -481,7 +440,6 @@ impl Runtime for Docker {
                 logs.insert(container.service.clone(), self.printed(&container)?);
             }
         }
-        // Whatever is no longer running left its last lines behind.
         let kept = fs::read_dir(self.stage.logs(sha)).ok();
         for file in kept.into_iter().flatten().filter_map(|entry| entry.ok()) {
             let file = file.path();
@@ -507,8 +465,6 @@ impl Runtime for Docker {
     }
 }
 
-/// The health gate reads what Docker itself reports: the service's own
-/// health check when it declares one, staying up when it does not.
 impl Probe for Docker {
     fn health(&self, sha: &Sha) -> Health {
         let routed = self.routed.borrow();
@@ -521,7 +477,6 @@ impl Probe for Docker {
     }
 }
 
-/// A release the compiler will not take is the release's own doing.
 fn refused(error: CompileError) -> PortError {
     PortError::Failed(error.to_string())
 }

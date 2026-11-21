@@ -1,6 +1,3 @@
-//! The server itself: where a stage keeps its files, how commands are run,
-//! the clock, and the verdicts on disk.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
@@ -17,35 +14,17 @@ use crate::model::{Sha, Time, Verdict};
 use crate::ports::{Clock, Ledger, PortError, Ports, Result};
 use crate::release::{CompileError, Target};
 
-/// One stage of one app on this server, and where its files live.
-///
-/// ```text
-/// <root>/src/<sha>/        the repository at that commit
-/// <root>/releases/<sha>/   the compiled release folder
-/// <root>/verdicts/<sha>    one verdict per release
-/// <root>/builds/<sha>.log  what building the release printed
-/// <root>/logs/<sha>/       the last lines of services that were removed
-/// <root>/pin               the release `rollback` asked for, when present
-/// <root>/lock              held by whoever is changing the stage
-/// <root>/env               variables for the Compose file, when present
-/// ```
 #[derive(Clone, Debug)]
 pub struct Stage {
     pub app: String,
     pub stage: String,
     pub root: PathBuf,
-    /// A git repository on this server that has the commits to deploy.
     pub repo: PathBuf,
-    /// The branch this stage follows.
     pub branch: String,
-    /// The git remote of `repo` the branch is fetched from. Without one,
-    /// commits arrive by being pushed to `repo` itself.
     pub remote: Option<String>,
     pub proxy: Proxy,
 }
 
-/// The Caddy that fronts every stage on this server. It runs in a container
-/// with `dir` mounted as its config folder.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Proxy {
@@ -74,18 +53,15 @@ impl Stage {
         self.root.join("builds").join(format!("{sha}.log"))
     }
 
-    /// Where the last lines of a release's removed services are kept.
     pub fn logs(&self, sha: &Sha) -> PathBuf {
         self.root.join("logs").join(sha.as_str())
     }
 
-    /// Variables for `${NAME}` in the Compose file, when the stage has any.
     pub fn env_file(&self) -> Option<PathBuf> {
         Some(self.root.join("env")).filter(|path| path.is_file())
     }
 }
 
-/// The real server: Docker, Caddy, verdict files and the system clock.
 pub fn ports(stage: Stage) -> Result<Ports> {
     let docker = Rc::new(Docker::new(stage.clone())?);
     Ok(Ports {
@@ -97,10 +73,6 @@ pub fn ports(stage: Stage) -> Result<Ports> {
     })
 }
 
-/// Run a command to the end and return what it printed.
-///
-/// A command that ran and failed is the caller's problem to interpret. A
-/// command that could not reach Docker is `Unavailable`.
 pub fn run(program: &str, args: &[&str], dir: &Path) -> Result<String> {
     let line = || format!("{program} {}", args.join(" "));
     let output = Command::new(program)
@@ -114,8 +86,6 @@ pub fn run(program: &str, args: &[&str], dir: &Path) -> Result<String> {
     Err(failed(&line(), &String::from_utf8_lossy(&output.stderr)))
 }
 
-/// Run a command to the end and return everything it printed, output and
-/// errors together in the order they were written, and whether it worked.
 pub fn transcript(program: &str, args: &[&str], dir: &Path) -> Result<(String, bool)> {
     let could_not = |e: std::io::Error| {
         PortError::Unavailable(format!("`{program} {}` could not run: {e}", args.join(" ")))
@@ -127,8 +97,6 @@ pub fn transcript(program: &str, args: &[&str], dir: &Path) -> Result<(String, b
         command.stdout(writer.try_clone().map_err(could_not)?);
         command.stderr(writer);
         command.spawn().map_err(could_not)?
-        // The command's own ends of the pipe close here, so reading stops
-        // when the program does.
     };
     let mut printed = Vec::new();
     reader.read_to_end(&mut printed).map_err(could_not)?;
@@ -139,7 +107,6 @@ pub fn transcript(program: &str, args: &[&str], dir: &Path) -> Result<(String, b
     ))
 }
 
-/// The error for a command that ran and failed, from what it printed.
 pub fn failed(line: &str, printed: &str) -> PortError {
     let tail: Vec<&str> = printed.lines().rev().take(12).collect();
     let tail: Vec<&str> = tail.into_iter().rev().collect();
@@ -151,28 +118,19 @@ pub fn failed(line: &str, printed: &str) -> PortError {
     }
 }
 
-/// What git wants for a stage.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Want {
-    /// The release the loop should converge on.
     pub sha: Sha,
-    /// The head of the stage's branch.
     pub head: Sha,
-    /// True when `sha` is a release `rollback` asked for, not the head.
     pub pinned: bool,
 }
 
-/// A rollback: the release asked for, and the branch head at that moment.
-/// It holds until the head moves.
 #[derive(Serialize, Deserialize)]
 struct Pin {
     sha: Sha,
     head: Sha,
 }
 
-/// Where the head of the stage's branch is read from. A fetched branch gets
-/// a ref of Funade's own, so the repository's branches are left alone
-/// whether it is bare, a mirror or somebody's checkout.
 fn head_ref(stage: &Stage) -> String {
     match &stage.remote {
         Some(_) => format!("refs/funade/{}", stage.branch),
@@ -180,7 +138,6 @@ fn head_ref(stage: &Stage) -> String {
     }
 }
 
-/// Bring the stage's branch up to date with its remote, when it has one.
 pub fn fetch(stage: &Stage) -> Result<()> {
     let Some(remote) = &stage.remote else {
         return Ok(());
@@ -188,15 +145,12 @@ pub fn fetch(stage: &Stage) -> Result<()> {
     let refspec = format!("+refs/heads/{}:{}", stage.branch, head_ref(stage));
     run("git", &["fetch", "--quiet", remote, &refspec], &stage.repo)
         .map(drop)
-        // A remote that cannot be reached is not a failure of any release.
         .map_err(|error| match error {
             PortError::Failed(detail) => PortError::Unavailable(detail),
             other => other,
         })
 }
 
-/// Wait for the stage and hold it. Whoever changes a stage, the daemon for
-/// one step or a command until it is done, holds this while it does.
 pub fn lock(stage: &Stage) -> Result<fs::File> {
     io("creating the stage folder", fs::create_dir_all(&stage.root))?;
     let file = io(
@@ -211,8 +165,6 @@ fn pin_file(stage: &Stage) -> PathBuf {
     stage.root.join("pin")
 }
 
-/// The branch head, or the release a rollback pinned while the head has not
-/// moved since.
 pub fn want(stage: &Stage) -> Result<Want> {
     let commit = format!("{}^{{commit}}", head_ref(stage));
     let head = run(
@@ -247,7 +199,6 @@ pub fn want(stage: &Stage) -> Result<Want> {
     })
 }
 
-/// Make `sha` what the stage wants until the branch head moves from `head`.
 pub fn pin(stage: &Stage, sha: &Sha, head: &Sha) -> Result<()> {
     let pin = Pin {
         sha: sha.clone(),
@@ -260,12 +211,10 @@ pub fn pin(stage: &Stage, sha: &Sha, head: &Sha) -> Result<()> {
     io("writing the pin", fs::rename(&partial, pin_file(stage)))
 }
 
-/// A file-system step failing is the server's fault, never a release's.
 pub fn io<T>(what: &str, result: std::io::Result<T>) -> Result<T> {
     result.map_err(|e| PortError::Unavailable(format!("{what}: {e}")))
 }
 
-/// Unpack the repository at one commit into `into`.
 pub fn checkout(repo: &Path, sha: &Sha, into: &Path) -> Result<()> {
     let parent = into.parent().expect("a checkout has a parent folder");
     io("creating the checkout folder", fs::create_dir_all(parent))?;
@@ -295,9 +244,6 @@ pub fn now() -> Time {
     Time(since.map(|d| d.as_secs()).unwrap_or(0))
 }
 
-/// Seconds since the epoch for a timestamp like `2026-11-15T09:13:11.0698Z`,
-/// which is how Docker prints them. `None` for anything else, including
-/// Docker's zero time for a container that never started.
 pub fn parse_time(stamp: &str) -> Option<Time> {
     let number = |range: std::ops::Range<usize>| stamp.get(range)?.parse::<i64>().ok();
     let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
@@ -305,7 +251,6 @@ pub fn parse_time(stamp: &str) -> Option<Time> {
     if year < 1970 || !stamp.ends_with('Z') {
         return None;
     }
-    // Days from the civil date, after Howard Hinnant's algorithm.
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
     let year_of_era = y.rem_euclid(400);
@@ -330,8 +275,6 @@ impl Clock for SystemClock {
     }
 }
 
-/// Verdicts as one small file per release. Together they are the deploy
-/// history, and the only thing the engine remembers.
 pub struct Verdicts {
     dir: PathBuf,
 }
@@ -391,7 +334,6 @@ impl Ledger for Verdicts {
         )?;
         let record = Record { verdict, at: now() };
         let text = serde_json::to_string(&record).expect("a verdict serialises");
-        // Written beside the target and renamed, so a crash never leaves half a verdict.
         let partial = self.dir.join(format!(".{sha}"));
         io("writing a verdict", fs::write(&partial, text))?;
         io(

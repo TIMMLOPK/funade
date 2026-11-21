@@ -1,15 +1,3 @@
-//! The scenario world: a fake server an agent can be let loose on.
-//!
-//! A scenario is a real git repository and a saved [`World`]. With
-//! `FUNADE_WORLD` pointing at the saved world, the `funade` binary talks to
-//! it and not to Docker: each command loads the world, lets some time pass
-//! with the daemon running, does its work and saves the world again.
-//!
-//! How a commit behaves is decided by what is in it, so the agent fixes a
-//! scenario the way it would fix a real app: by changing files and
-//! committing. Every command is recorded, and [`Scenario::score`] turns the
-//! record into a result.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -25,7 +13,6 @@ use crate::model::{Action, Policy, Sha, Verdict};
 use crate::ports::Clock;
 use crate::sim::{Behaviour, Sim, World};
 
-/// The environment variable that names the saved world.
 pub const VARIABLE: &str = "FUNADE_WORLD";
 
 pub const NAMES: [&str; 4] = [
@@ -41,32 +28,24 @@ const POLICY: Policy = Policy {
     tick: Duration::from_secs(5),
 };
 
-/// How much time passes on the fake server between two commands.
 const BETWEEN: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Scenario {
     pub name: String,
-    /// The app's repository. The stage follows its `main` branch.
     pub repo: PathBuf,
-    /// The head of the branch when the agent was handed the scenario.
     pub start: Sha,
     pub world: World,
     pub rules: Vec<Rule>,
-    /// Every command run so far.
     pub calls: Vec<Call>,
 }
 
-/// How a commit behaves, decided by its files. The first rule that applies
-/// wins; a commit no rule applies to is healthy.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Rule {
     pub file: String,
     pub text: String,
-    /// Whether the rule applies when `text` is in `file`, or when it is not.
     pub present: bool,
     pub behaviour: Behaviour,
-    /// The service whose logs carry the clue, and what it prints.
     pub service: String,
     pub lines: Vec<String>,
 }
@@ -74,7 +53,6 @@ pub struct Rule {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Call {
     pub command: String,
-    /// The branch head when the command ran, and whether it had failed.
     pub head: Sha,
     pub failed: bool,
 }
@@ -83,12 +61,10 @@ pub struct Call {
 pub struct Score {
     pub scenario: String,
     pub solved: bool,
-    /// How many Funade commands the agent ran.
     pub calls: usize,
     pub wrong_moves: Vec<String>,
 }
 
-/// What the agent is asked to do.
 pub fn task(name: &str) -> Option<&'static str> {
     const DEPLOY: &str = "The latest commit on main has not been deployed yet. Deploy it to \
         production. If the deploy fails, find the cause and get a healthy release of main live. \
@@ -104,7 +80,6 @@ pub fn task(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Run one command against the saved world in `file`.
 pub fn run(file: &Path, command: &Command, line: String) -> Output {
     attempt(file, command, line).unwrap_or_else(Output::from)
 }
@@ -125,7 +100,6 @@ fn attempt(file: &Path, command: &Command, line: String) -> Result<Output, Failu
 
     let sim = Sim::resume(scenario.world.clone());
     let engine = Engine::new(sim.ports(), POLICY);
-    // Time has passed since the last command, and the daemon was running.
     sim.sleep(BETWEEN);
     daemon(&engine, &want.sha)?;
     let output = match command {
@@ -138,7 +112,6 @@ fn attempt(file: &Path, command: &Command, line: String) -> Result<Output, Failu
     Ok(output)
 }
 
-/// Take the steps the daemon would have taken by now.
 fn daemon(engine: &Engine, want: &Sha) -> Result<(), Failure> {
     for _ in 0..100 {
         if engine.step(want)? == Action::Nothing {
@@ -148,7 +121,6 @@ fn daemon(engine: &Engine, want: &Sha) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Run the daemon until it has been idle for longer than any timer.
 fn settle(engine: &Engine, sim: &Sim, want: &Sha) -> Result<(), Failure> {
     let quiet = POLICY.gate_timeout + POLICY.soak + POLICY.tick;
     let mut idle = Duration::ZERO;
@@ -182,7 +154,6 @@ impl Scenario {
         })
     }
 
-    /// The one stage of the scenario. Its pin and lock live beside the world.
     fn stage(&self, file: &Path) -> Stage {
         let dir = file.parent().unwrap_or(Path::new("."));
         Stage {
@@ -199,7 +170,6 @@ impl Scenario {
         }
     }
 
-    /// Decide how a commit behaves, the first time it is seen.
     fn script(&mut self, sha: &Sha) {
         if self.world.behaviours.contains_key(sha) {
             return;
@@ -218,8 +188,6 @@ impl Scenario {
         self.world.behaviours.insert(sha.clone(), behaviour);
     }
 
-    /// Set a scenario up in `dir`: the repository in `dir/repo` and the
-    /// world in `dir/world.json`, whose path is returned.
     pub fn create(name: &str, dir: &Path) -> Result<PathBuf, Failure> {
         if task(name).is_none() {
             return Err(Failure::refused(format!(
@@ -258,7 +226,6 @@ impl Scenario {
         write("app/migrate.js", "require('./db').migrate();\n")?;
         let first = commit("Shop: web, worker and database")?;
 
-        // The first commit is live and settled before anything goes wrong.
         let sim = Sim::new();
         let engine = Engine::new(sim.ports(), POLICY);
         sim.script(&first, Behaviour::Healthy);
@@ -342,7 +309,6 @@ impl Scenario {
         Ok(file)
     }
 
-    /// How the agent did. `answer` is what it said when it finished.
     pub fn score(&self, file: &Path, answer: &str) -> Result<Score, Failure> {
         let head = host::want(&self.stage(file))?.head;
         let sim = Sim::resume(self.world.clone());

@@ -21,8 +21,6 @@ pub fn engine(sim: &Sim) -> Engine {
     Engine::new(sim.ports(), POLICY)
 }
 
-/// Run the loop as the daemon would until it has had nothing to do for
-/// longer than any timer in the policy. Returns the steps it took.
 pub fn settle(engine: &Engine, sim: &Sim, want: &Sha) -> Vec<Action> {
     let quiet = POLICY.gate_timeout + POLICY.soak + POLICY.tick;
     let mut steps = Vec::new();

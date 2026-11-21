@@ -1,8 +1,3 @@
-//! The JSON every command prints.
-//!
-//! Each reply says whether it worked and what to run next. An agent should
-//! never have to guess its next move from an error message.
-
 use serde::Serialize;
 
 use crate::engine::Outcome;
@@ -13,7 +8,6 @@ use crate::release::CompileError;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Hint {
-    /// A complete Funade command, ready to run.
     pub cmd: String,
     pub why: String,
 }
@@ -26,7 +20,6 @@ pub struct Reply<T> {
     pub next: Vec<Hint>,
 }
 
-/// Every way a command can fail.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Code {
@@ -34,16 +27,10 @@ pub enum Code {
     StartFailed,
     HealthFailed,
     SoakFailed,
-    /// The rollout stopped moving without passing or failing.
     Stalled,
-    /// Docker or the proxy could not be reached.
     Unavailable,
-    /// The repository's files cannot be turned into a release.
     Invalid,
-    /// The command asks for something that is not there: a release that
-    /// never passed, a service the release does not have.
     Refused,
-    /// This server's Funade config is missing or wrong.
     NotConfigured,
 }
 
@@ -75,10 +62,8 @@ impl From<Reason> for Code {
 #[derive(Debug, Serialize)]
 pub struct Failure {
     pub code: Code,
-    /// The release the failure is about.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha: Option<Sha>,
-    /// The release taking traffic now.
     pub live: Option<Sha>,
     pub detail: String,
 }
@@ -170,11 +155,7 @@ impl From<CompileError> for Failure {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Deploy {
-    Live {
-        sha: Sha,
-        /// False while the previous release is still kept running as the fallback.
-        settled: bool,
-    },
+    Live { sha: Sha, settled: bool },
     Failed(Failure),
 }
 
@@ -226,20 +207,11 @@ fn describe(reason: Reason) -> &'static str {
 
 #[derive(Debug, Serialize)]
 pub struct Status {
-    /// The release the engine is converging on: the branch head, or the
-    /// release a rollback asked for.
     pub want: Sha,
-    /// True when `want` comes from a rollback. It goes back to the branch
-    /// head when the head moves.
     pub pinned: bool,
-    /// The release taking traffic.
     pub live: Option<Sha>,
-    /// True when what is live is what git wants and nothing is left to do.
     pub settled: bool,
-    /// The engine's next step, when it has one.
     pub pending: Option<&'static str>,
-    /// The health of the services that are replaced in place: workers,
-    /// databases and jobs.
     pub in_place: Health,
     pub releases: Vec<Release>,
 }
@@ -304,10 +276,8 @@ pub struct Logs {
     pub logs: Vec<Log>,
 }
 
-/// How many lines of each service a reply carries.
 pub const SHOWN: usize = 100;
 
-/// What a release's services printed, cut down to what was asked for.
 pub fn logs(
     release: &Sha,
     mut logs: Vec<Log>,
@@ -340,8 +310,6 @@ pub fn logs(
         let extra = log.lines.len().saturating_sub(SHOWN);
         log.lines.drain(..extra);
     }
-    // A crash does not always say "error". An empty answer points at the
-    // full logs instead of leaving the agent to guess.
     let nothing = errors && logs.iter().all(|log| log.lines.is_empty());
     let next = if nothing {
         let service = service.map(|s| format!(" {s}")).unwrap_or_default();

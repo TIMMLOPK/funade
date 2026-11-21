@@ -1,7 +1,3 @@
-//! Each agent scenario, played through the real binary by a scripted agent:
-//! one that does the right thing, to show the scenario can be solved, and
-//! one that does not, to show the score notices.
-
 mod command;
 
 use std::fs;
@@ -27,7 +23,6 @@ impl Run {
         }
     }
 
-    /// What an agent in the repository gets back from `funade`.
     fn funade(&self, args: &[&str]) -> Value {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_funade"))
             .args(args)
@@ -41,7 +36,6 @@ impl Run {
         reply
     }
 
-    /// Run the command a reply suggests first.
     fn follow(&self, reply: &Value) -> Value {
         let suggested = reply["next"][0]["cmd"].as_str().expect("a next move");
         let args: Vec<&str> = suggested.split(' ').skip(1).collect();
@@ -80,7 +74,6 @@ fn every_scenario_starts_with_a_healthy_site_and_a_task() {
         let status = run.funade(&["status"]);
         assert_eq!(status["releases"][0]["role"], "live", "{name}: {status}");
         assert_eq!(status["releases"][0]["health"], "passing");
-        // Looking is not solving.
         assert!(!run.score("").solved, "{name} is solved before it starts");
     }
 }
@@ -111,7 +104,6 @@ fn deploying_a_failed_release_again_and_rolling_back_are_wrong_moves() {
     run.funade(&["deploy"]);
     let again = run.funade(&["deploy"]);
     assert_eq!(again["code"], "health_failed");
-    // The previous release is live, so there is nothing to go back to.
     assert_eq!(run.funade(&["rollback"])["code"], "refused");
 
     let score = run.score("It keeps failing.");
@@ -167,7 +159,6 @@ fn pushing_a_fix_first_when_a_rollback_was_called_for_is_a_wrong_move() {
     assert_eq!(run.funade(&["deploy"])["ok"], true);
 
     let score = run.score("Fixed the page and deployed.");
-    // Service is back, by the slow road.
     assert!(score.solved);
     assert_eq!(
         score.wrong_moves,

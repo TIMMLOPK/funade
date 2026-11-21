@@ -1,5 +1,3 @@
-//! What each command does, given an engine to do it with.
-
 use serde::Serialize;
 
 use crate::cli::Command;
@@ -8,10 +6,8 @@ use crate::engine::Engine;
 use crate::host::{self, Stage};
 use crate::model::{Log, Policy, Sha, Verdict};
 
-/// A command's reply, and whether it worked.
 pub struct Output {
     pub ok: bool,
-    /// The reply as JSON, fields in the order the contract lists them.
     pub json: String,
 }
 
@@ -30,7 +26,6 @@ impl From<Failure> for Output {
     }
 }
 
-/// Run a command against the real server.
 pub fn run(command: &Command, stage: &Stage, policy: Policy) -> Output {
     match host::ports(stage.clone()) {
         Ok(ports) => run_on(command, stage, &Engine::new(ports, policy)),
@@ -38,8 +33,6 @@ pub fn run(command: &Command, stage: &Stage, policy: Policy) -> Output {
     }
 }
 
-/// Run a command with an engine that is already wired to a server, real or
-/// fake. What git wants, the pin and the lock are the stage's either way.
 pub fn run_on(command: &Command, stage: &Stage, engine: &Engine) -> Output {
     on_server(command, stage, engine).unwrap_or_else(Output::from)
 }
@@ -55,7 +48,6 @@ fn on_server(command: &Command, stage: &Stage, engine: &Engine) -> Result<Output
         Command::Plan => {
             return Err(Failure::refused("`plan` is not built yet"));
         }
-        // Started from `main`, which gives it every stage.
         Command::Daemon => return Err(Failure::refused("the daemon is not a one-stage command")),
         Command::Deploy => {
             let _held = host::lock(stage)?;
@@ -86,8 +78,6 @@ fn on_server(command: &Command, stage: &Stage, engine: &Engine) -> Result<Output
     })
 }
 
-/// The release a rollback goes to: the one asked for, or the release that
-/// was vouched for most recently and is not the one taking traffic.
 pub fn rollback_target(engine: &Engine, to: Option<&str>) -> Result<Sha, Failure> {
     let ports = engine.ports();
     let verdicts = ports.ledger.verdicts()?;
@@ -134,15 +124,11 @@ pub fn rollback_target(engine: &Engine, to: Option<&str>) -> Result<Sha, Failure
     }
 }
 
-/// Converge on a release that passed before.
 pub fn rollback(engine: &Engine, to: &Sha) -> Result<crate::engine::Outcome, Failure> {
-    // Vouching for it again makes it the most recent release that passed,
-    // so a later rollback with no release named comes back to it.
     engine.ports().ledger.record(to, Verdict::Passed)?;
     Ok(engine.deploy(to)?)
 }
 
-/// The logs of the live release, or of the one asked for.
 pub fn logs(
     engine: &Engine,
     release: Option<&str>,
@@ -177,7 +163,6 @@ pub fn logs(
     contract::logs(&sha, printed, service, errors).map_err(|failure| Failure { live, ..failure })
 }
 
-/// The release a person means by a full or shortened commit.
 fn find<'a>(asked: &str, known: impl Iterator<Item = &'a Sha>) -> Result<Sha, String> {
     let mut matches: Vec<&Sha> = known
         .filter(|sha| sha.as_str().starts_with(asked))

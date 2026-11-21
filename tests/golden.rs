@@ -1,13 +1,3 @@
-//! Golden files: real input in, expected release folder out.
-//!
-//! Each folder under `tests/golden` is one case. `input/compose.json` is the
-//! untouched output of `docker compose -p shop-prod config --no-interpolate
-//! --format json` for `input/source.compose.yaml`, with the checkout path
-//! replaced. Add a case for every edge case found in a real Compose file.
-//!
-//! After a deliberate change, rewrite the expected folders with
-//! `BLESS=1 cargo test --test golden` and read the diff.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;

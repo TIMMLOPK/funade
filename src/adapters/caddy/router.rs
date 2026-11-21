@@ -1,18 +1,3 @@
-//! Caddy as the engine's router.
-//!
-//! The proxy's config folder holds one folder per stage, and that folder is
-//! a copy of the live release's Caddy files:
-//!
-//! ```text
-//! <proxy>/Caddyfile                  yours; it has `import sites/*/Caddyfile`
-//! <proxy>/sites/<app>-<stage>/       the live release's Caddyfile and snippets
-//! <proxy>/sites/<app>-<stage>/release   the commit they came from
-//! ```
-//!
-//! Sending traffic to a release is swapping that folder and reloading Caddy.
-//! Caddy keeps its old config when it cannot load the new one, and so does
-//! the folder.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -22,7 +7,6 @@ use crate::host::{Stage, io, path, run};
 use crate::model::Sha;
 use crate::ports::{PortError, Result, Router};
 
-/// The file that says which release a site folder was copied from.
 const MARKER: &str = "release";
 
 pub struct Caddy {
@@ -42,8 +26,6 @@ impl Caddy {
         self.stage.proxy.dir.join("sites").join(self.name())
     }
 
-    /// Where the next and the previous site folder wait during a swap. Kept
-    /// out of `sites/`, which the proxy's Caddyfile imports wholesale.
     fn waiting(&self, kind: &str) -> PathBuf {
         let name = format!("{}.{kind}", self.name());
         self.stage.proxy.dir.join("swap").join(name)
@@ -53,7 +35,6 @@ impl Caddy {
         run("docker", args, &self.stage.proxy.dir)
     }
 
-    /// The proxy can only reach containers on a network it has joined.
     fn join(&self, network: &str) -> Result<()> {
         let container = &self.stage.proxy.container;
         let format = "{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}";
@@ -104,8 +85,6 @@ impl Router for Caddy {
         }
         io("swapping the proxy config", fs::rename(&next, &site))?;
         if let Err(error) = self.reload() {
-            // Caddy is still serving its old config. Put the folder back so
-            // the two agree.
             let _ = fs::remove_dir_all(&site);
             if had_site {
                 io("restoring the proxy config", fs::rename(&previous, &site))?;

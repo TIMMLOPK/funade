@@ -1,6 +1,3 @@
-//! The JSON contract: every failure tells the agent what to run next, and
-//! what it says to run is a real command.
-
 mod common;
 
 use common::{POLICY, engine, sha};
@@ -10,7 +7,6 @@ use funade::ports::Clock;
 use funade::sim::{Behaviour, Sim};
 use serde_json::json;
 
-/// Adding a code without listing it in `Code::ALL` fails to compile here.
 fn position(code: Code) -> usize {
     match code {
         Code::BuildFailed => 0,

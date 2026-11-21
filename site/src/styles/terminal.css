@@ -1,6 +1,3 @@
-/* Terminal look for the Funade site: mono for headings and UI, a readable sans for prose,
-   black and white only, square corners. */
-
 :root {
 	--sl-font: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
 	--sl-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -8,7 +5,6 @@
 	--sl-text-h2: 1.5rem;
 	--sl-text-h3: 1.2rem;
 
-	/* Dark (default): white on black. */
 	--sl-color-accent-low: #1c1c1c;
 	--sl-color-accent: #ffffff;
 	--sl-color-accent-high: #ffffff;
@@ -23,7 +19,6 @@
 }
 
 :root[data-theme='light'] {
-	/* Light: black on white. */
 	--sl-color-accent-low: #ececec;
 	--sl-color-accent: #000000;
 	--sl-color-accent-high: #000000;
@@ -38,7 +33,6 @@
 	--sl-color-black: #ffffff;
 }
 
-/* No colour anywhere: callouts, cards and code blocks go grayscale. */
 .starlight-aside {
 	--sl-color-asides-text-accent: var(--sl-color-white);
 	--sl-color-asides-border: var(--sl-color-white);
@@ -59,7 +53,6 @@
 	filter: grayscale(1);
 }
 
-/* Square everything off. */
 .sl-markdown-content :is(pre, code, table, .starlight-aside),
 .expressive-code .frame,
 .expressive-code pre,
@@ -71,13 +64,11 @@ starlight-theme-select select {
 	border-radius: 0 !important;
 }
 
-/* Headings read like shell comments. */
 .sl-markdown-content :is(h2, h3)::before {
 	content: '# ';
 	color: var(--sl-color-gray-3);
 }
 
-/* Page titles get a prompt and a blinking cursor. */
 h1#_top::before {
 	content: '$ ';
 	color: var(--sl-color-gray-3);
@@ -93,7 +84,6 @@ h1#_top::after {
 	h1#_top::after { animation: none; }
 }
 
-/* Site title in the header looks like a prompt. */
 .site-title::before {
 	content: '>';
 	margin-inline-end: 0.4rem;
@@ -103,7 +93,6 @@ h1#_top::after {
 	font-weight: 700;
 }
 
-/* Sidebar: current page marked with a caret instead of a filled pill. */
 nav.sidebar a[aria-current='page'] {
 	background: transparent;
 	color: var(--sl-color-white);
@@ -113,7 +102,6 @@ nav.sidebar a[aria-current='page']::before {
 	content: '> ';
 }
 
-/* Buttons look like bracketed commands. */
 .sl-link-button.primary {
 	background: var(--sl-color-white);
 	color: var(--sl-color-black);
@@ -122,7 +110,6 @@ nav.sidebar a[aria-current='page']::before {
 .sl-link-button::before { content: '['; }
 .sl-link-button::after { content: ']'; }
 
-/* Tables: plain grid. */
 .sl-markdown-content table {
 	border: 1px solid var(--sl-color-gray-5);
 }
@@ -134,14 +121,12 @@ nav.sidebar a[aria-current='page']::before {
 	color: var(--sl-color-white);
 }
 
-/* Links: underlined, no colour. */
 .sl-markdown-content a {
 	color: var(--sl-color-white);
 	text-decoration-thickness: 1px;
 	text-underline-offset: 3px;
 }
 
-/* Hero on the landing page. */
 .hero {
 	padding-block: 2.5rem 1rem;
 }
@@ -154,7 +139,6 @@ nav.sidebar a[aria-current='page']::before {
 	color: var(--sl-color-black);
 }
 
-/* Landing hero: the ASCII logo sits on top, full width, and replaces the text title visually. */
 .hero {
 	grid-template-columns: 1fr !important;
 	justify-items: start;
@@ -192,7 +176,6 @@ nav.sidebar a[aria-current='page']::before {
 	color: var(--sl-color-gray-3);
 }
 
-/* Home page: no top bar. */
 :root:has(.hero) {
 	--sl-nav-height: 0px;
 }
@@ -200,7 +183,6 @@ nav.sidebar a[aria-current='page']::before {
 	display: none;
 }
 
-/* Mono stays on headings and interface chrome; prose and table text use the sans. */
 h1,
 h2,
 h3,
