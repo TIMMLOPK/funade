@@ -1,5 +1,6 @@
 mod command;
 mod conformance;
+mod trace;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -16,6 +17,7 @@ use funade::host::{self, Proxy, Stage};
 use funade::model::{Action, Policy, Reason, Sha};
 use funade::release::{Rollout, Target};
 use serde_json::{Map, Value, json};
+use trace::{say, step, traced};
 
 const APP: &str = "fe2e";
 const PROXY: &str = "fe2e-caddy";
@@ -167,12 +169,23 @@ impl Bed {
     }
 
     fn daemon(&self) -> Daemon {
-        let child = std::process::Command::new(env!("CARGO_BIN_EXE_funade"))
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_funade"))
             .arg("daemon")
             .env("FUNADE_CONFIG", &self.config)
             .current_dir(self.config.parent().unwrap())
+            .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(stdout)
+                .lines()
+                .map_while(Result::ok)
+            {
+                say(&format!("   daemon: {line}"));
+            }
+        });
         Daemon(child)
     }
 
@@ -204,7 +217,7 @@ impl Bed {
     }
 
     fn engine(&self) -> Engine {
-        Engine::new(host::ports(self.stage.clone()).unwrap(), POLICY)
+        Engine::new(traced(host::ports(self.stage.clone()).unwrap()), POLICY)
     }
 
     fn visit(&self) -> String {
@@ -266,6 +279,7 @@ impl Bed {
                     idle += 1;
                 }
                 action => {
+                    say(&format!("   engine: {action:?}"));
                     idle = 0;
                     steps.push(action);
                 }
@@ -285,13 +299,28 @@ impl Drop for Daemon {
 }
 
 fn eventually(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
-    for _ in 0..seconds {
+    say(&format!(
+        "   waiting up to {seconds}s for the daemon to {what}"
+    ));
+    for waited in 0..seconds {
         if done() {
+            say(&format!("   the daemon got to {what} after {waited}s"));
             return;
+        }
+        if waited > 0 && waited % 10 == 0 {
+            say(&format!(
+                "   still waiting to {what} ({waited}s of {seconds}s)"
+            ));
         }
         std::thread::sleep(Duration::from_secs(1));
     }
     panic!("the daemon never got to: {what}");
+}
+
+fn deploy(engine: &Engine, sha: &Sha) -> Outcome {
+    let outcome = engine.deploy(sha).unwrap();
+    say(&format!("   outcome: {outcome:?}"));
+    outcome
 }
 
 impl Drop for Bed {
@@ -303,13 +332,15 @@ impl Drop for Bed {
 #[test]
 #[ignore = "needs Docker; run with --ignored"]
 fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
+    step("set up a repository, a proxy and a stage");
     let bed = Bed::new();
     let engine = bed.engine();
     let worker = format!("{APP}-prod-worker-1");
     let db = format!("{APP}-prod-db-1");
 
+    step("deploy a healthy first release (a)");
     let a = bed.commit("a", true);
-    let outcome = engine.deploy(&a).unwrap();
+    let outcome = deploy(&engine, &a);
     assert_eq!(
         outcome,
         Outcome::Live {
@@ -320,8 +351,9 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
     assert_eq!(bed.visit(), "version a");
     let db_container = bed.inspect(&db, "{{.Id}}");
 
+    step("deploy a release with no health check endpoint (b); waits out the gate timeout");
     let b = bed.commit("b", false);
-    let outcome = engine.deploy(&b).unwrap();
+    let outcome = deploy(&engine, &b);
     assert_eq!(
         outcome,
         Outcome::Failed {
@@ -337,6 +369,7 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
         format!("{APP}-worker:{a}")
     );
 
+    step("read the logs of the refused release");
     let reply = bed.funade(&["logs", "--release", b.short()]);
     assert_eq!(reply["release"], b.as_str());
     let services: Vec<&str> = reply["logs"]
@@ -352,8 +385,9 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
     assert_eq!(reply["release"], a.as_str());
     assert_eq!(reply["logs"].as_array().unwrap().len(), 1);
 
+    step("deploy a healthy release (c)");
     let c = bed.commit("c", true);
-    let outcome = engine.deploy(&c).unwrap();
+    let outcome = deploy(&engine, &c);
     assert_eq!(
         outcome,
         Outcome::Live {
@@ -362,6 +396,7 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
         }
     );
     assert_eq!(bed.visit(), "version c");
+    step("let c soak, then retire a");
     let steps = bed.settle(&engine, &c);
     assert_eq!(
         steps,
@@ -374,6 +409,7 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
     );
     assert_eq!(bed.migrations(), ["version a", "version b", "version c"]);
 
+    step("roll back to a with the CLI");
     let reply = bed.funade(&["rollback"]);
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(reply["sha"], a.as_str());
@@ -394,11 +430,13 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
         format!("{APP}-worker:{a}")
     );
 
+    step("start the daemon");
     let daemon = bed.daemon();
     eventually("retire the release rolled away from", 30, || {
         bed.releases_running() == [a.as_str()]
     });
 
+    step("push a healthy commit (d) for the daemon");
     let d = bed.commit("d", true);
     eventually("deploy a new commit", 120, || bed.visit() == "version d");
     eventually("retire the previous release", 60, || {
@@ -409,6 +447,7 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
     assert_eq!(status["pinned"], false);
     assert_eq!(status["settled"], true, "{status}");
 
+    step("push a broken commit (e) for the daemon");
     let e = bed.commit("e", false);
     let verdict = bed.stage.root.join("verdicts").join(e.as_str());
     eventually("refuse a broken commit", 120, || verdict.is_file());
@@ -424,6 +463,7 @@ fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
     );
     drop(daemon);
 
+    step("check the database was never restarted");
     assert_eq!(bed.inspect(&db, "{{.Id}}"), db_container);
     assert_eq!(bed.inspect(&db, "{{.RestartCount}}"), "0");
 }
@@ -491,8 +531,10 @@ fn docker_meets_the_runtime_contract() {
             network: edge.into(),
         },
     };
-    let ports = host::ports(stage).unwrap();
+    step("build a release");
+    let ports = traced(host::ports(stage).unwrap());
     ports.releases.build(&sha).unwrap();
+    step("run the runtime contract");
     runtime_contract(&*ports.runtime, &*ports.releases, &sha, host::now());
     remove_app(app, edge);
 }
@@ -662,6 +704,7 @@ fn compose_and_funade_start_the_same_containers() {
     attempt("docker", &["network", "create", DIFF_EDGE]);
     for case in corpus() {
         let name = case.file_name().unwrap().to_string_lossy().into_owned();
+        step(&format!("corpus case {name}"));
         let target = diff_target(&case);
         let lasting = lasting_project(&target);
         let release = release_project(&target);
@@ -693,6 +736,7 @@ fn compose_and_funade_start_the_same_containers() {
         .unwrap_or_else(|error| panic!("{name}: {error}"));
         let routed: BTreeSet<String> = compiled.release.routed().map(|s| s.name.clone()).collect();
 
+        say("   plain docker compose up");
         sh(&case, "docker", &["compose", "-p", &lasting, "up", "-d"]);
         let plain = snapshot(&projects, &routed);
         down(&case, &projects);
@@ -732,6 +776,7 @@ fn compose_and_funade_start_the_same_containers() {
             args.extend(routed.iter().map(String::as_str));
             sh(&folder, "docker", &args);
         }
+        say("   up from the files Funade wrote");
         let funade = snapshot(&projects, &routed);
         let aliases = edge_aliases(&release);
         down(&folder, &projects);
@@ -744,6 +789,10 @@ fn compose_and_funade_start_the_same_containers() {
         for (key, shapes) in &plain {
             assert_eq!(shapes, &funade[key], "{name}: {key} drifted");
         }
+        say(&format!(
+            "   {} containers, volumes and networks match",
+            plain.len()
+        ));
         for service in &routed {
             let alias = funade::adapters::docker::alias(&target, service);
             assert!(

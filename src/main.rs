@@ -5,10 +5,12 @@ use clap::Parser;
 
 use funade::cli::{Cli, Command};
 use funade::command::{self, Output};
-use funade::config::Config;
+use funade::config::{Config, current_branch};
 use funade::contract::Failure;
 use funade::daemon;
 use funade::init::{self, Setup};
+use funade::release::validate_name;
+use funade::remote;
 use funade::scenario;
 
 fn main() -> ExitCode {
@@ -31,12 +33,24 @@ fn run(cli: &Cli) -> Result<Output, Failure> {
             line.join(" "),
         ));
     }
+    if let Command::Init { app, .. } = &cli.command {
+        validate_name("app", app)?;
+        if let Some(stage) = &cli.stage {
+            validate_name("stage", stage)?;
+        }
+    }
+    let here = Path::new(".");
+    let interactive = remote::interactive();
+    match remote::find(cli, here, interactive) {
+        Ok(Some(found)) => return Ok(remote::forward(cli, &found, here, interactive)),
+        Ok(None) => {}
+        Err(output) => return Ok(output),
+    }
     if let Command::Init { app, branch, repo } = &cli.command {
         let setup = Setup::new(app, cli.stage.as_deref(), branch, repo.as_deref());
         return Ok(init::run_on(&setup, &init::Server)?.into());
     }
     let config = Config::load()?;
-    let here = Path::new(".");
     if matches!(cli.command, Command::Daemon) {
         let named: Vec<&str> = match &cli.stage {
             Some(stage) => vec![stage],
@@ -44,11 +58,12 @@ fn run(cli: &Cli) -> Result<Output, Failure> {
         };
         let stages: Result<Vec<_>, _> = named
             .into_iter()
-            .map(|name| config.stage(Some(name), here))
+            .map(|name| config.stage(Some(name), None))
             .collect();
         daemon::run(&stages?, config.policy(), config.fetch_every());
         return Err(Failure::refused("the daemon stopped"));
     }
-    let stage = config.stage(cli.stage.as_deref(), here)?;
+    let branch = cli.caller_branch.clone().or_else(|| current_branch(here));
+    let stage = config.stage(cli.stage.as_deref(), branch.as_deref())?;
     Ok(command::run(&cli.command, &stage, config.policy()))
 }

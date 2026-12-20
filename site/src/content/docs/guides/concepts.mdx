@@ -1,0 +1,65 @@
+---
+title: Concepts
+description: How Funade thinks about apps, releases, health checks, and traffic.
+---
+
+import StagesDiagram from '../../../components/diagrams/StagesDiagram.astro';
+import ReleasesDiagram from '../../../components/diagrams/ReleasesDiagram.astro';
+import DeployDiagram from '../../../components/diagrams/DeployDiagram.astro';
+import ServicesDiagram from '../../../components/diagrams/ServicesDiagram.astro';
+
+Before you install Funade, it helps to know the handful of ideas it's built around. Everything in Funade flows from these four concepts.
+
+## 1. Apps and stages
+
+An **app** is your project (for example, `shop`). Each app has one or more **stages**, and each stage deploys one Git branch. You choose both the stage names and the branches. When a new commit lands on a stage's branch, Funade deploys it to that stage.
+
+`funade init` starts you with a single stage named `prod` that deploys `main`; change either with `--stage` and `--branch`. Add more stages anytime in `/etc/funade/config.json`:
+
+```json
+"stages": {
+  "prod": { "branch": "release" },
+  "staging": { "branch": "main" }
+}
+```
+
+<StagesDiagram />
+
+## 2. Releases
+
+Every Git commit you deploy becomes a **release**, identified by its commit SHA (like `3f9a1c0`).
+
+Funade keeps track of which releases passed and which failed:
+- You can inspect logs from any past release—even one that failed and was already cleaned up.
+- You can roll back to any earlier release that passed.
+- A commit that failed won't be retried automatically; push a new commit with a fix to trigger a fresh deploy.
+
+<ReleasesDiagram />
+
+## 3. How a deploy works
+
+When you push a commit, Funade runs through a simple, safe sequence:
+
+<DeployDiagram />
+
+1. **Build** — Builds your Docker Compose images for that commit.
+2. **Start alongside live** — Starts the new web containers next to your currently running app. Your users are still hitting the old version.
+3. **Health check** — Waits until the new containers pass their Docker `healthcheck`. If they crash or time out, Funade cleans them up and stops—your live app is never touched.
+4. **Switch traffic** — Updates Caddy to route traffic to the new containers with zero downtime.
+5. **Safety net (soak)** — Keeps the old containers running for 5 minutes after going live. If the new version becomes unhealthy during that window, Funade switches traffic back automatically.
+
+## 4. Web services vs. everything else
+
+Not every container can run two copies side by side. Funade automatically groups the services in your `compose.yaml` into three buckets:
+
+<ServicesDiagram />
+
+- **Web services** (imported in your `Caddyfile`) — Deployed side by side with zero downtime and automatic rollback.
+- **Stateful & background services** (databases, services with volumes, background workers, or `network_mode`) — Updated in place with a brief restart when they change.
+- **One-off jobs** (like database migrations that another service waits on with `condition: service_completed_successfully`) — Run to completion before the new release starts.
+
+See the [Docker Compose](/apps/docker/) and [Caddy & routing](/apps/caddy/) guides for details.
+
+---
+
+Ready to try it? Head to [Getting started](/guides/getting-started/).

@@ -10,6 +10,17 @@ pub struct Cli {
     )]
     pub stage: Option<String>,
 
+    #[arg(
+        long,
+        global = true,
+        value_name = "USER@HOST",
+        help = "The server to act on over SSH. Defaults to FUNADE_SERVER, then this machine when it is a Funade server, then the server remembered for this repository"
+    )]
+    pub server: Option<String>,
+
+    #[arg(long, global = true, hide = true, value_name = "BRANCH")]
+    pub caller_branch: Option<String>,
+
     #[command(subcommand)]
     pub command: Command,
 }

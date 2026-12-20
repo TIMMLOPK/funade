@@ -1,60 +1,61 @@
 # Funade
 
 > [!WARNING]
-> Funade is currently in development. It is not yet ready for production use.
+> Funade is still in early development and isn't ready for production yet.
 
-Deploy to a server you own. One command.
+Simple `git push` deploys for your own Linux server. Push your Docker Compose app, and Funade builds it, checks that it's healthy, switches traffic over through Caddy with no downtime, and rolls back automatically if something breaks.
 
 ## Install
 
-The server needs Docker, git and systemd. Build a static Linux binary on any machine with Docker (`amd64` or `arm64`):
+Make sure your Linux server has Docker (with Docker Compose), Git, and systemd, and that you can `ssh` into it with a key. Install Funade on your own machine (Linux or macOS), then run `init` in your app's repository with the server's SSH address:
 
 ```sh
-docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src -e CARGO_TARGET_DIR=/src/target/linux \
-  rust:1-alpine sh -c 'apk add -q musl-dev && cargo build --release --locked'
+curl -fsSL https://github.com/TIMMLOPK/funade/releases/latest/download/install.sh | sh
+funade init shop --server root@203.0.113.7
 ```
 
-Copy `target/linux/release/funade` to the server, then run as root:
+Funade drives the server over your own `ssh`: it never asks for or stores a password or key, it never skips the host-key check, and it remembers the server only in this clone's `.git/config` (`funade.server`), which is never committed. Run `funade` without `--server` in a terminal and it asks for the address.
 
-```sh
-./funade init shop
-```
+Prefer to work on the server itself? Install there and run `sudo funade init shop`; every command works the same on the server.
 
-`init` sets up the server for one app and is safe to run again:
+To pin a release, pipe into `FUNADE_VERSION=v0.1.0 sh` instead.
 
-- installs itself at `/usr/local/bin/funade`
-- creates the bare repository `/srv/git/shop.git` (`--repo` picks another path)
-- writes `/etc/funade/config.json` with one stage, `prod`, that deploys `main` (`--stage` and `--branch` change them)
-- starts the Caddy proxy on ports 80 and 443
-- installs and starts the `funade` systemd service
+`funade init` sets everything up and is safe to run again later:
 
-It prints the `git remote add` and `git push` commands to run in your app's repository. Each push to the branch is deployed. To change the config later, edit `/etc/funade/config.json`, then run `systemctl restart funade`.
+- installs `funade` to `/usr/local/bin/funade`
+- creates a Git repository at `/srv/git/shop.git` that you can push to (override with `--repo`)
+- creates `/etc/funade/config.json` with a `prod` stage tracking `main` (override with `--stage` and `--branch`)
+- starts Caddy on ports 80 and 443 to route traffic and handle HTTPS
+- starts the `funade` background service so future pushes deploy automatically
 
-The app's repository needs a `compose.yaml` with a `healthcheck` for each web service, and a `Caddyfile` that imports `funade/<service>.caddy`:
+Run from your machine, it also adds a `funade` git remote, so `git push funade main` deploys. Run on the server, it prints the `git remote add` command to run in your app's repo. If you edit `/etc/funade/config.json` later, restart the service with `systemctl restart funade`.
 
-```text
+Your app repo needs a `compose.yaml` (with a `healthcheck` on each web service) and a `Caddyfile` that imports `funade/<service>.caddy`:
+
+```txt
 example.com {
     import funade/web.caddy
 }
 ```
 
-## Use
+## Commands
 
 ```sh
-funade init <app>          # set up this server for an app
-funade plan                # the exact changes a deploy would make
-funade deploy              # deploy the branch head and wait for the verdict
-funade status              # what is live and whether it is healthy
-funade logs [service]      # recent logs; --errors, --build, --release <sha>
-funade rollback [sha]      # go back to a release that passed
-funade daemon              # keep every stage on what git wants
+funade init <app> --server user@host   # set up your server for an app over SSH
+funade init <app>          # the same, run on the server itself
+funade deploy              # deploy the latest commit and wait for health checks
+funade status              # see what's live and whether containers are healthy
+funade logs [service]      # view recent logs (--errors, --build, --release <sha>)
+funade rollback [sha]      # switch traffic back to a previous working release
+funade daemon              # watch for new commits and deploy automatically
+funade plan                # preview deploy changes (coming soon)
 ```
 
-Every command prints one JSON object with `ok` and a `next` list of commands to run. Add `--stage <name>` to pick a stage.
+Every command outputs a single JSON object with `ok` and a `next` list of suggested follow-up commands. Add `--stage <name>` if your app has multiple stages, and `--server user@host` to act on a server other than the remembered one.
 
-## Agents
+## Using with AI coding agents
 
-[`skills/funade/SKILL.md`](skills/funade/SKILL.md) teaches a coding agent to deploy, debug and roll back with Funade.
+Copy [`skills/funade/SKILL.md`](skills/funade/SKILL.md) into your agent's skills folder so it can deploy, check logs, and roll back for you.
 
 ## License
 

@@ -5,7 +5,9 @@ description: Deploy an app to its server with Funade, check what is live, read a
 
 # Funade
 
-Funade deploys the app in this repository to a server its owner controls. A deploy is a git commit: Funade builds it, starts it beside the release that is live, and moves traffic only after the new release passes its health check. If the new release fails, the old one keeps taking traffic. You never need SSH or `docker`.
+Funade deploys the app in this repository to a server its owner controls. A deploy is a git commit: Funade builds it, starts it beside the release that is live, and moves traffic only after the new release passes its health check. If the new release fails, the old one keeps taking traffic. You never need to run `ssh` or `docker` yourself.
+
+Run `funade` in this repository on the person's machine. It runs each command on the server over the person's SSH access and prints the server's reply. The server is remembered in `.git/config` (`funade.server`). If a reply is `not_configured` because no server is set, ask the person for the server's SSH address (like `root@203.0.113.7`) and run the `next` command with it. Never guess an address, and never type a password or passphrase: Funade logs in only with existing SSH keys. When a reply says the host key is unknown or changed, stop and tell the person; only they can check a server's fingerprint.
 
 Every command prints one JSON object. Read `ok`, then follow `next`.
 
@@ -37,6 +39,7 @@ Every command prints one JSON object. Read `ok`, then follow `next`.
 | `funade status` | What is live, what git wants, each running release's health and verdict, and what the engine will do next. Changes nothing. |
 | `funade logs [service]` | The last lines of each service of the live release. `--release <sha>` reads another release, including one that failed and was removed. `--errors` keeps only lines that look like errors. `--build` gives the build output. |
 | `funade rollback [sha]` | Moves traffic back to a release that passed. With no commit it picks the one that was live before. |
+| `funade init <app> --server <user@host>` | Sets up a new server for this app over SSH and remembers it. Run it only when the person asks for a new server. |
 
 Add `--stage <name>` when the app has more than one stage and you are not on that stage's branch.
 
@@ -56,8 +59,8 @@ Add `--stage <name>` when the app has more than one stage and you are not on tha
 | `health_failed` | The release ran but never passed its health check. It took no traffic. | `funade logs --release <sha> --errors` |
 | `soak_failed` | The release broke shortly after taking traffic. Traffic went back to the previous release. | `funade logs --release <sha> --errors` |
 | `stalled` | The rollout stopped without passing or failing. | `funade status` |
-| `unavailable` | Docker, the proxy or the git remote could not be reached. No release is at fault. | Do not change code. Report it. |
-| `not_configured` | Funade's config file on the server is missing or wrong. | Do not change code. Report `detail`. |
+| `unavailable` | Docker, the proxy, the git remote or the server over SSH could not be reached. No release is at fault. | Do not change code. Report it, with `detail`. |
+| `not_configured` | No server is set for this repository, or Funade's config file on the server is missing or wrong. | Do not change code. If no server is set, ask the person for its SSH address; otherwise report `detail`. |
 | `refused` | You asked for something that is not there, such as a release that never passed. | Read `detail`; it lists what you can ask for. |
 
 Rules that hold for every failure:

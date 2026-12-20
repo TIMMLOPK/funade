@@ -1,27 +1,42 @@
 ---
 title: Commands
-description: Every Funade command and its options.
+description: All Funade CLI commands and flags.
 ---
+
+## Where commands run
+
+Every command works the same from your own machine and on the server. From your machine, Funade runs the command on the server over your `ssh` and prints the server's reply. It picks the server in this order:
+
+1. `--server user@host`
+2. The `FUNADE_SERVER` environment variable
+3. This machine, if it is a Funade server (it has `/etc/funade/config.json`)
+4. The server remembered for this repository: `funade.server` in `.git/config`, saved by `funade init`
+5. In a terminal, Funade asks. An agent gets a `not_configured` reply instead.
+
+When no `--stage` is given, the stage follows the branch checked out on your machine.
+
+## Commands
 
 | Command | What it does |
 | --- | --- |
-| `funade init <app>` | Sets up this server for an app: its git repository, the config file, the Caddy proxy and the daemon. Run as root. Safe to run again. |
-| `funade plan` | The exact changes a deploy would make. Changes nothing. |
-| `funade deploy` | Deploys the head of the stage's branch and waits for the verdict. One call is a whole deploy. |
-| `funade status` | What is live, what git wants, each running release's health and verdict, and what Funade will do next. Changes nothing. |
-| `funade logs [service]` | The last lines of each service of the live release. |
-| `funade rollback [sha]` | Moves traffic back to a release that passed. With no commit it picks the one that was live before. |
-| `funade daemon` | Keeps every stage on what git wants. |
+| `funade init <app>` | Sets up your server for an app (installs `funade`, creates the Git repo and config, starts Caddy and the background service). Safe to run again. From your machine, it also remembers the server and adds a `funade` git remote. |
+| `funade deploy` | Builds and deploys the latest commit on the stage's branch, waiting until health checks finish. |
+| `funade status` | Shows what's currently live, what commit is on your branch, and container health. |
+| `funade logs [service]` | Shows recent logs for the live app (or just one service). |
+| `funade rollback [sha]` | Switches traffic back to a previous working release. Leaves out `<sha>` to pick the one before the current release. |
+| `funade daemon` | Runs in the background and automatically deploys new commits as they arrive. Runs on the server only; `init` starts it as a service. |
+| `funade plan` | Previews what a deploy would change *(coming soon—not implemented yet)*. |
 
-## Options
+## Flags
 
-| Option | Applies to | Meaning |
+| Flag | Used with | What it does |
 | --- | --- | --- |
-| `--stage <name>` | all | The stage to act on. Needed when the app has more than one stage. For `init`, the name of the stage it sets up; defaults to `prod`. |
-| `--release <sha>` | `logs` | Read another release's logs, including one that failed and was removed. |
-| `--errors` | `logs` | Keep only lines that look like errors. |
-| `--build` | `logs` | Show the build output. |
-| `--branch <name>` | `init` | The branch the stage deploys. Defaults to `main`. |
-| `--repo <path>` | `init` | Where the app's git repository lives. Defaults to `/srv/git/<app>.git`. |
+| `--server <user@host>` | all | The server to act on over SSH. Any address `ssh` accepts: `user@host`, `ssh://user@host:2222`, or a `Host` alias. Overrides the remembered one. |
+| `--stage <name>` | all | Picks which stage to act on (like `prod` or `staging`). Only needed if you have more than one stage. With `init`, sets the initial stage name (default: `prod`). |
+| `--release <sha>` | `logs` | Reads logs from a specific release instead of the live one, including failed deploys that were cleaned up. |
+| `--errors` | `logs` | Only shows lines that look like errors. |
+| `--build` | `logs` | Shows Docker build output instead of app logs. |
+| `--branch <name>` | `init` | Git branch to deploy from (default: `main`). |
+| `--repo <path>` | `init` | Path for the Git repo on your server (default: `/srv/git/<app>.git`). |
 
-A release is named by its full commit; a unique prefix is accepted wherever you pass one.
+Anywhere Funade asks for a commit `<sha>`, you can pass either the full hash or a short unique prefix.

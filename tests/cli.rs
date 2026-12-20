@@ -155,11 +155,16 @@ fn binary_without_a_config_says_so_as_json() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_funade"))
         .arg("status")
         .env("FUNADE_CONFIG", "/nonexistent/funade.json")
+        .env("GIT_CEILING_DIRECTORIES", env!("CARGO_TARGET_TMPDIR"))
+        .env_remove("FUNADE_SERVER")
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
         .output()
         .unwrap();
     assert!(!output.status.success());
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["ok"], false);
     assert_eq!(reply["code"], "not_configured");
-    assert_eq!(reply["next"][0]["cmd"], "funade status");
+    let next = reply["next"][0]["cmd"].as_str().unwrap();
+    assert_eq!(next, "funade init <app> --server user@host");
+    cli::parse(next).unwrap();
 }

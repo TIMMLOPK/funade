@@ -1,0 +1,72 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+import { stackIcons } from './stack-icons';
+
+interface Props {
+	title: string;
+	href: string;
+	/** A key of `stackIcons`, or any Starlight icon name. */
+	icon: string;
+}
+
+const { title, href, icon } = Astro.props;
+const brand = stackIcons[icon];
+---
+
+<a class="stack-card" href={href}>
+	{
+		brand ? (
+			<svg class="stack-icon" viewBox="0 0 24 24" aria-hidden="true">
+				<path fill="currentColor" d={brand} />
+			</svg>
+		) : (
+			<Icon name={icon as any} class="stack-icon" />
+		)
+	}
+	<span class="stack-title">{title}</span>
+</a>
+
+<style>
+	.stack-card {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 1rem;
+		min-height: 11rem;
+		padding: 2rem 1rem;
+		border: 1px solid var(--sl-color-gray-5);
+		background: var(--sl-color-gray-6);
+		color: var(--sl-color-white);
+		text-decoration: none;
+		transition:
+			border-color 0.15s,
+			box-shadow 0.15s,
+			transform 0.15s;
+	}
+	.stack-card:hover,
+	.stack-card:focus-visible {
+		border-color: var(--sl-color-white);
+		box-shadow: 6px 6px 0 0 var(--sl-color-gray-5);
+		transform: translate(-3px, -3px);
+	}
+	.stack-card :global(.stack-icon) {
+		width: 3.25rem;
+		height: 3.25rem;
+		font-size: 3.25rem;
+	}
+	.stack-title {
+		font-size: var(--sl-text-lg);
+		font-weight: 600;
+		text-align: center;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.stack-card {
+			transition: none;
+		}
+		.stack-card:hover,
+		.stack-card:focus-visible {
+			transform: none;
+		}
+	}
+</style>

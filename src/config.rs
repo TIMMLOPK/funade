@@ -65,9 +65,12 @@ fn root() -> PathBuf {
 }
 
 impl Config {
+    pub fn file() -> PathBuf {
+        env::var_os(VARIABLE).map_or_else(|| DEFAULT.into(), PathBuf::from)
+    }
+
     pub fn load() -> Result<Config, Failure> {
-        let file = env::var_os(VARIABLE).map(PathBuf::from);
-        Config::read(&file.unwrap_or_else(|| DEFAULT.into()))
+        Config::read(&Config::file())
     }
 
     pub fn read(file: &Path) -> Result<Config, Failure> {
@@ -104,7 +107,7 @@ impl Config {
         Duration::from_secs(self.policy.fetch)
     }
 
-    pub fn stage(&self, named: Option<&str>, dir: &Path) -> Result<Stage, Failure> {
+    pub fn stage(&self, named: Option<&str>, branch: Option<&str>) -> Result<Stage, Failure> {
         let known = || self.stages.keys().cloned().collect::<Vec<_>>().join(", ");
         let name = match named {
             Some(name) if self.stages.contains_key(name) => name.to_owned(),
@@ -115,13 +118,12 @@ impl Config {
                 )));
             }
             None => {
-                let branch = run("git", &["rev-parse", "--abbrev-ref", "HEAD"], dir).ok();
                 let follows = |branch: &str| {
                     let mut stages = self.stages.iter().filter(|(_, s)| s.branch == branch);
                     stages.next().map(|(name, _)| name.clone())
                 };
                 let only = || (self.stages.len() == 1).then(|| self.stages.keys().next().cloned());
-                match branch.and_then(|b| follows(b.trim())).or_else(|| only()?) {
+                match branch.and_then(follows).or_else(|| only()?) {
                     Some(name) => name,
                     None => {
                         return Err(Failure::refused(format!(
@@ -143,4 +145,9 @@ impl Config {
         };
         Ok(stage)
     }
+}
+
+pub fn current_branch(dir: &Path) -> Option<String> {
+    let branch = run("git", &["symbolic-ref", "--quiet", "--short", "HEAD"], dir).ok()?;
+    Some(branch.trim().to_owned()).filter(|branch| !branch.is_empty())
 }

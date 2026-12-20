@@ -1,24 +1,26 @@
 ---
 title: When a deploy fails
-description: What each failure code means and what to do next.
+description: What error codes mean and how to debug a failed deploy.
 ---
 
-A failed deploy has already been cleaned up: the failed release is removed and the earlier one keeps serving. If `live` in the reply is still the earlier release, users are not affected.
+If a deploy fails, **your live app stays up**. Funade removes the broken containers automatically and keeps serving the previous version. You can double-check this in the JSON reply: if `live` still shows the old commit, your users weren't affected.
 
-| `code` | What happened | What to do |
+## Error codes
+
+| `code` | What happened | How to check |
 | --- | --- | --- |
-| `build_failed` | The images did not build. Nothing was started. | `funade logs --release <sha> --build` |
-| `start_failed` | A service could not start, exited, or a worker or migration crashed. | `funade logs --release <sha> --errors` |
-| `health_failed` | The release ran but never passed its health check. It took no traffic. | `funade logs --release <sha> --errors` |
-| `soak_failed` | The release broke shortly after taking traffic. Traffic went back to the previous release. | `funade logs --release <sha> --errors` |
-| `stalled` | The rollout stopped without passing or failing. | `funade status` |
-| `unavailable` | Docker, the proxy or the git remote could not be reached. No release is at fault. | Fix the server. |
-| `not_configured` | Funade's config file on the server is missing or wrong. | Read `detail` and fix the config. |
-| `refused` | You asked for something that is not there, such as a release that never passed. | Read `detail`; it lists what you can ask for. |
+| `build_failed` | Docker couldn't build your images. Nothing was started. | `funade logs --release <sha> --build` |
+| `start_failed` | A container crashed on startup, or a worker/migration exited with an error. | `funade logs --release <sha> --errors` |
+| `health_failed` | Your containers started, but the health check never passed. No traffic was sent to them. | `funade logs --release <sha> --errors` |
+| `soak_failed` | The new version went live, then broke shortly after. Traffic was switched back automatically. | `funade logs --release <sha> --errors` |
+| `stalled` | The deploy stopped without finishing. | `funade status` |
+| `unavailable` | Funade couldn't reach Docker, Caddy, or your Git remote. | Check that Docker and Caddy are running on the server. |
+| `not_configured` | Your config file (`/etc/funade/config.json`) is missing or has a typo. | Read `detail` and fix the config file. |
+| `refused` | You asked for something invalid (like rolling back to a commit that never worked). | Read `detail` to see what's allowed. |
 
-## Rules that always hold
+## Debugging tips
 
-- **A failed release is never tried again.** Deploying the same commit returns the same failure. Fix the cause, commit, and deploy the new commit.
-- **Don't roll back after a failed deploy.** The failed release never replaced the live one, so there is nothing to roll back.
-- **If `--errors` returns no lines**, the reply's `next` gives the command for the full logs. Not every crash prints the word "error".
-- **Decide whether the release or the server is at fault.** "No space left on device", an unreachable registry or a permission error on the server is not fixed by a commit.
+- **Push a new commit to try again.** Funade remembers failed commits and won't retry the exact same commit twice. Once you fix the issue, commit and push a new one.
+- **No need to run `funade rollback`.** Since failed deploys don't replace your live app (or are already reverted on `soak_failed`), there's nothing to roll back.
+- **Nothing in `--errors`?** The `--errors` flag only shows lines that look like errors. If your app crashed without printing the word "error", run `funade logs --release <sha>` (also listed in `next`) to see the full output.
+- **Check if it's a server issue.** Messages like `no space left on device`, registry timeouts, or permission errors mean the server needs attention—pushing new code won't fix them.

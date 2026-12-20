@@ -1,0 +1,22 @@
+---
+title: App & framework guides
+description: Starter Dockerfile, compose.yaml and Caddyfile recipes for Next.js, static sites, Python, Go, Rust, and background workers.
+---
+
+import StackGrid from '../../../components/StackGrid.astro';
+import StackCard from '../../../components/StackCard.astro';
+
+Every app deploys the same way on Funade: a `compose.yaml` and, for web apps, a `Caddyfile`. Each guide below is a ready-to-adapt template for one stack.
+
+Using something else? Any app that runs in a container works. Start from [Docker Compose](/apps/docker/) and [Caddy & routing](/apps/caddy/).
+
+## Choose your stack
+
+<StackGrid>
+	<StackCard title="Next.js & Node.js" href="/apps/frameworks/node/" icon="nextjs" />
+	<StackCard title="Vite & static sites" href="/apps/frameworks/static/" icon="vite" />
+	<StackCard title="Python + Postgres" href="/apps/frameworks/python/" icon="python" />
+	<StackCard title="Go" href="/apps/frameworks/go/" icon="go" />
+	<StackCard title="Rust" href="/apps/frameworks/rust/" icon="rust" />
+	<StackCard title="Workers & bots" href="/apps/frameworks/workers/" icon="setting" />
+</StackGrid>

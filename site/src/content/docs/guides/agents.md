@@ -1,21 +1,27 @@
 ---
 title: Using Funade with agents
-description: Let a coding agent deploy, debug and roll back with Funade.
+description: Let AI coding assistants deploy, check logs, and roll back for you.
 ---
 
-Funade is designed to be driven by coding agents as well as people. Every command prints one JSON object, and its `next` list says exactly what to run next and why, so an agent never has to guess.
+Every Funade command prints a single JSON object with whether it succeeded (`ok`), what's currently live (`live`), and what to run next (`next`). That makes it easy for AI coding assistants like Claude Code or Cursor to deploy your app and debug failures without guessing.
 
-## Install the skill
+## Add the skill
 
-The repository ships an agent skill at [`skills/funade/SKILL.md`](https://github.com/TIMMLOPK/funade/blob/main/skills/funade/SKILL.md). Copy it into your agent's skills folder, for example `.claude/skills/funade/SKILL.md` in your app's repository.
+Funade includes a ready-to-use skill file at [`skills/funade/SKILL.md`](https://github.com/TIMMLOPK/funade/blob/main/skills/funade/SKILL.md). Copy it into your project's skills folder (for example, `.claude/skills/funade/SKILL.md`).
 
-The skill teaches the agent to:
+With the skill installed, your agent knows how to:
 
-- deploy with one `funade deploy` call and read the verdict,
-- follow `next` when a deploy fails, and tell a broken release from a broken server,
-- roll back first and debug second when production is broken,
-- report which commit is live and what the person has to do themselves.
+- Deploy your changes with `funade deploy` and read the result
+- Follow `next` commands when a deploy fails, and tell app bugs apart from server problems
+- Roll back production first when something breaks, then investigate the cause
+- Give you a clear summary of what's live and whether anything needs your attention
 
-## The reply format
+## Where your agent runs commands
 
-See [Replies](/reference/replies/) for the fields every command returns.
+Your agent runs `funade` in your local repository, just like you do. Funade reaches the server over your `ssh`, using the server that `funade init --server` remembered in `.git/config`. In a fresh clone with no server remembered, the agent gets a `not_configured` reply and asks you for the server's SSH address.
+
+Your agent never sees a password: Funade only logs in with the SSH keys you already have, and it stops instead of answering a `sudo` or host-key prompt, so a person accepts a new server's fingerprint.
+
+## JSON output format
+
+See [Replies](/reference/replies/) for details on every field Funade returns.

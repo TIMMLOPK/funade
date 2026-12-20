@@ -1,13 +1,31 @@
 # Funade
 
-> Deploy to a server you own. One command. Every command prints one JSON object with `ok` and a `next` list of commands to run.
+> Simple git push deploys for your own Linux server. Every command prints a single JSON object with `ok` and a `next` list of suggested follow-up commands.
 
-## Docs
+## Guides
 
-- [Getting started](/guides/getting-started/): install Funade and write its config file
-- [Deploying](/guides/deploying/): deploy a commit, check what is live, roll back
-- [When a deploy fails](/guides/failures/): failure codes and what to do
-- [Using Funade with agents](/guides/agents/): the agent skill
-- [Commands](/reference/commands/)
-- [Replies](/reference/replies/): the JSON reply format
-- [Configuration](/reference/configuration/)
+- [Concepts](/guides/concepts/): apps, stages, releases, health checks, and how traffic switching works
+- [Getting started](/guides/getting-started/): set up Funade on your server and push your first app
+- [Moving an existing app](/guides/existing-apps/): hand an app already running on the server to Funade without losing data
+- [Deploying](/guides/deploying/): automatic and manual deploys, status, logs, and rollbacks
+- [When a deploy fails](/guides/failures/): error codes and debugging tips
+- [Using Funade with agents](/guides/agents/): let AI coding assistants deploy and debug for you
+
+## Docker, Caddy & Apps
+
+- [Docker Compose](/apps/docker/): ports, health checks, databases, migrations, volumes, and environment variables
+- [Caddy & routing](/apps/caddy/): routing domains, subdomains, paths, automatic HTTPS, and non-HTTP apps
+- [App & framework guides](/apps/frameworks/): starter configs for Node.js/Next.js, static sites/SPAs, Python + Postgres, Go, Rust, and background workers
+
+## Compare
+
+- [Funade vs Kamal](/compare/kamal/): server-side git push deploys of a compose.yaml vs registry-based deploys from your machine
+- [Funade vs Coolify](/compare/coolify/): a small CLI with zero-downtime Compose deploys vs a self-hosted dashboard platform
+- [Funade vs Dokku](/compare/dokku/): deploying a whole Compose app vs a Heroku-style buildpack platform
+- [Funade vs Docker Compose](/compare/docker/): what Funade adds on top of running docker compose up yourself
+
+## Reference
+
+- [Commands](/reference/commands/): all CLI commands and flags
+- [Replies](/reference/replies/): what Funade's JSON output looks like
+- [Configuration](/reference/configuration/): settings in `/etc/funade/config.json`

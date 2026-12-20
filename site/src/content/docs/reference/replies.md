@@ -1,9 +1,9 @@
 ---
 title: Replies
-description: The JSON object every Funade command prints.
+description: What Funade's JSON output looks like.
 ---
 
-Every command prints one JSON object. Read `ok`, then follow `next`.
+Every Funade command prints a single JSON object. The command exits with `0` when `ok` is `true`, and non-zero when something fails.
 
 ```json
 {
@@ -13,17 +13,22 @@ Every command prints one JSON object. Read `ok`, then follow `next`.
   "live": "81c2d4e…",
   "detail": "the release never passed its health check and took no traffic",
   "next": [
-    {"cmd": "funade logs --release 3f9a1c0… --errors", "why": "see why the health check never passed"}
+    {
+      "cmd": "funade logs --release 3f9a1c0… --errors",
+      "why": "see why the health check never passed"
+    }
   ]
 }
 ```
 
-| Field | Meaning |
+## Fields
+
+| Field | What it means |
 | --- | --- |
-| `ok` | Whether the command did what you asked. The exit status is 0 only when it is true. |
-| `code` | On failure, what went wrong. See [When a deploy fails](/guides/failures/). |
-| `sha` | The release the reply is about. |
-| `live` | The release taking traffic right now. On a failed deploy it tells you whether users are affected. |
-| `detail` | A sentence explaining the result. |
-| `next` | Complete commands to run now, most useful first, each with the reason. Empty when there is nothing more to do. |
-| `settled` | On a successful deploy, `false` while the previous release is still kept as a fallback. |
+| `ok` | `true` if the command succeeded, `false` if it failed. |
+| `code` | Short error code when `ok` is `false`. See [When a deploy fails](/guides/failures/). |
+| `sha` | The commit this command acted on. |
+| `live` | The commit currently serving traffic. If a deploy fails, check this to confirm your old version is still up. |
+| `detail` | Plain-English explanation of what happened. |
+| `next` | Suggested commands to run next (each with `cmd` and `why`). Empty when you're all set. |
+| `settled` | On a successful deploy, `false` while the previous version is still running during the 5-minute fallback window. |

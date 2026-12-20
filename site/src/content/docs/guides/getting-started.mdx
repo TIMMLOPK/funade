@@ -1,0 +1,109 @@
+---
+title: Getting started
+description: Set up Funade on your server from your own machine and deploy your first app.
+---
+
+import StackGrid from '../../../components/StackGrid.astro';
+import StackCard from '../../../components/StackCard.astro';
+
+Funade runs on the Linux server where your app lives, and you drive it from your own machine over SSH, or on the server itself. New to Funade? Start with [Concepts](/guides/concepts/) for a 2-minute overview of how releases and traffic switching work.
+
+Before you install, make sure your server has **Docker** (with Docker Compose), **Git**, and **systemd**, and that you can log in to it with `ssh` and a key (as root, or as a user with passwordless `sudo`).
+
+Already running this app on the server? Read [Moving an existing app](/guides/existing-apps/) first: it covers your data, environment variables, and ports 80 and 443.
+
+## 1. Set up your server
+
+On your own machine (Linux or macOS), install Funade. The installer picks the right binary for your system:
+
+```sh
+curl -fsSL https://github.com/TIMMLOPK/funade/releases/latest/download/install.sh | sh
+```
+
+To pin a version, set `FUNADE_VERSION` (for example `curl ... | FUNADE_VERSION=v0.1.0 sh`).
+
+Then, inside your app's Git repository, run `init` with your app's name and the server's SSH address:
+
+```sh
+funade init shop --server root@203.0.113.7
+```
+
+Leave out `--server` in a terminal and Funade asks for the address. You can give any address `ssh` accepts: `user@host`, `ssh://user@host:2222`, or a `Host` alias from `~/.ssh/config`.
+
+This sets everything up for you—and it's safe to run again later if you want to change options:
+
+- Installs `funade` on the server at `/usr/local/bin/funade` if it isn't there yet
+- Creates a Git repo on the server at `/srv/git/shop.git` that you can push to
+- Creates `/etc/funade/config.json` (see [Configuration](/reference/configuration/))
+- Starts Caddy on ports 80 and 443 to handle web traffic and HTTPS
+- Starts the `funade` background service so future pushes deploy automatically
+- Remembers the server for this repository and adds a `funade` git remote, so later commands need no `--server`
+
+Prefer working on the server? Run the installer there and then `sudo funade init shop`. Every command works the same on the server.
+
+### How Funade keeps your server safe
+
+- It uses your own `ssh` and keys. Funade never asks for, sends, or stores a password or a private key, and it refuses to answer a `sudo` password prompt.
+- It never skips SSH's host-key check. Connect once yourself with `ssh root@203.0.113.7` to check and accept the server's fingerprint. If the key ever changes, Funade stops and says so.
+- It remembers the server only in this clone's `.git/config` (as `funade.server`). That file is never committed or pushed.
+- An address that `ssh` could mistake for an option, such as one starting with `-`, is refused before anything runs.
+
+You can customize the defaults with flags:
+
+| Option | Default | What it sets |
+| --- | --- | --- |
+| `--branch <name>` | `main` | The Git branch to deploy from |
+| `--stage <name>` | `prod` | Environment name (like `prod` or `staging`) |
+| `--repo <path>` | `/srv/git/<app>.git` | Where the Git repo lives on the server |
+
+## 2. Add a Compose file and Caddyfile to your app
+
+Funade needs two files in your app's repository:
+
+1. **`compose.yaml`** — your normal Docker Compose file. Add a `healthcheck` to any web service so Funade knows when it's ready before sending traffic to it:
+
+```yaml
+services:
+  web:
+    build: .
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+```
+
+2. **`Caddyfile`** — tells Caddy which domain maps to which service. Import `funade/<service>.caddy` for each service that serves web traffic:
+
+```txt
+example.com {
+    import funade/web.caddy
+}
+```
+
+Background workers, databases, or TCP services don't need to be in your `Caddyfile`—Funade still deploys them, just restarting them in place when they change. For more detail, see [Docker Compose](/apps/docker/) and [Caddy & routing](/apps/caddy/).
+
+### Choose your stack
+
+Pick your stack for a ready-to-adapt `compose.yaml` and `Caddyfile`.
+
+<StackGrid>
+	<StackCard title="Next.js & Node.js" href="/apps/frameworks/node/" icon="nextjs" />
+	<StackCard title="Vite & static sites" href="/apps/frameworks/static/" icon="vite" />
+	<StackCard title="Python + Postgres" href="/apps/frameworks/python/" icon="python" />
+	<StackCard title="Go" href="/apps/frameworks/go/" icon="go" />
+	<StackCard title="Rust" href="/apps/frameworks/rust/" icon="rust" />
+	<StackCard title="Workers & bots" href="/apps/frameworks/workers/" icon="setting" />
+</StackGrid>
+
+## 3. Push to deploy
+
+`funade init` already added the `funade` git remote to your repository, so push your branch:
+
+```sh
+git push funade main
+```
+
+If you ran `init` on the server instead, it printed a `git remote add funade …` command to run in your local project first.
+
+That's it! Because the `funade` background service is already running on your server, pushing to `main` kicks off a deploy automatically. Next, see [Deploying](/guides/deploying/) to learn how to check status, view logs, and roll back.

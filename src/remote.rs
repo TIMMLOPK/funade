@@ -1,0 +1,617 @@
+use std::env;
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::path::Path;
+use std::process::{Command as Process, Stdio};
+
+use serde_json::{Value, json};
+
+use crate::cli::{Cli, Command};
+use crate::command::Output;
+use crate::config::{Config, current_branch};
+use crate::contract::{Code, Failure, Hint, Reply};
+use crate::host::run;
+use crate::init::BINARY;
+
+pub const SETTING: &str = "funade.server";
+pub const VARIABLE: &str = "FUNADE_SERVER";
+pub const REMOTE: &str = "funade";
+pub const INSTALL_FAILED: i32 = 97;
+const UNREACHABLE: i32 = 255;
+const EXAMPLE: &str = "user@host";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Server(String);
+
+impl Server {
+    pub fn parse(text: &str) -> Result<Server, String> {
+        let text = text.trim();
+        let wrong = |why: &str| {
+            Err(format!(
+                "`{text}` is not an SSH address: {why}; write it like root@203.0.113.7, \
+                 ssh://deploy@example.com:2222 or a Host alias from ~/.ssh/config"
+            ))
+        };
+        let (scheme, rest) = match text.strip_prefix("ssh://") {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let allowed = |c: char| {
+            c.is_ascii_alphanumeric() || "@.-_".contains(c) || (scheme && ":[]".contains(c))
+        };
+        if rest.is_empty() {
+            return wrong("it is empty");
+        }
+        if rest.len() > 255 {
+            return wrong("it is too long");
+        }
+        if !rest.chars().all(allowed) {
+            return wrong("it may hold only letters, digits and @ . - _, and : [ ] after ssh://");
+        }
+        let (user, host) = match rest.split_once('@') {
+            Some((user, host)) => (Some(user), host),
+            None => (None, rest),
+        };
+        if user.is_some_and(|user| user.is_empty() || user.starts_with('-')) {
+            return wrong("the user name before @ is empty or starts with a dash");
+        }
+        if host.is_empty() || host.starts_with('-') || host.contains('@') {
+            return wrong("the host after @ is empty, starts with a dash or holds another @");
+        }
+        Ok(Server(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn git_url(&self, repo: &str) -> String {
+        if self.0.starts_with("ssh://") {
+            format!("{}{repo}", self.0)
+        } else {
+            format!("{}:{repo}", self.0)
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    Flag,
+    Variable,
+    Setting,
+    Asked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub server: Server,
+    pub source: Source,
+}
+
+pub fn interactive() -> bool {
+    io::stdin().is_terminal() && io::stderr().is_terminal()
+}
+
+pub fn find(cli: &Cli, dir: &Path, interactive: bool) -> Result<Option<Found>, Output> {
+    let found = |server: Server, source| Ok(Some(Found { server, source }));
+    let invalid = |problem: String| Err(Output::from(Failure::refused(problem)));
+    if let Some(text) = &cli.server {
+        return match Server::parse(text) {
+            Ok(server) => found(server, Source::Flag),
+            Err(problem) => invalid(problem),
+        };
+    }
+    if let Some(text) = env::var(VARIABLE)
+        .ok()
+        .filter(|text| !text.trim().is_empty())
+    {
+        return match Server::parse(&text) {
+            Ok(server) => found(server, Source::Variable),
+            Err(problem) => invalid(format!("{VARIABLE} is set, but {problem}")),
+        };
+    }
+    if Config::file().exists() {
+        return Ok(None);
+    }
+    if let Some(text) = remembered(dir) {
+        return match Server::parse(&text) {
+            Ok(server) => found(server, Source::Setting),
+            Err(problem) => invalid(format!(
+                "the git setting {SETTING} of this repository is set, but {problem}"
+            )),
+        };
+    }
+    let init = matches!(cli.command, Command::Init { .. });
+    if init && env::consts::OS == "linux" && !interactive {
+        return Ok(None);
+    }
+    if interactive && let Some(server) = ask(init) {
+        return found(server, Source::Asked);
+    }
+    if init && env::consts::OS == "linux" {
+        return Ok(None);
+    }
+    Err(no_server(cli))
+}
+
+fn ask(init: bool) -> Option<Server> {
+    let mut err = io::stderr();
+    let here = if init && env::consts::OS == "linux" {
+        " Leave it empty to set up this machine."
+    } else {
+        ""
+    };
+    let _ = writeln!(
+        err,
+        "Which server runs this app? Give its SSH address, like root@203.0.113.7 \
+         or a Host alias from ~/.ssh/config.{here}"
+    );
+    let mut lines = io::stdin().lock().lines();
+    for _ in 0..3 {
+        let _ = write!(err, "server: ");
+        let _ = err.flush();
+        let line = lines.next()?.ok()?;
+        if line.trim().is_empty() {
+            return None;
+        }
+        match Server::parse(&line) {
+            Ok(server) => return Some(server),
+            Err(problem) => {
+                let _ = writeln!(err, "{problem}");
+            }
+        }
+    }
+    None
+}
+
+fn no_server(cli: &Cli) -> Output {
+    let app = match &cli.command {
+        Command::Init { app, .. } => app.clone(),
+        _ => "<app>".into(),
+    };
+    let failure = Failure::not_configured(format!(
+        "no server is set for this repository, and this machine is not a Funade server \
+         (there is no {}); give the server's SSH address with --server",
+        Config::file().display()
+    ));
+    let next = vec![
+        hint(
+            format!("funade init {app} --server {EXAMPLE}"),
+            "set up the server over SSH and remember it for this repository; ask the person for the address",
+        ),
+        hint(
+            format!("funade status --server {EXAMPLE}"),
+            "act on a server that is already set up",
+        ),
+    ];
+    failed(failure, next)
+}
+
+pub fn remembered(dir: &Path) -> Option<String> {
+    let value = run("git", &["config", "--local", "--get", SETTING], dir).ok()?;
+    Some(value.trim().to_owned()).filter(|value| !value.is_empty())
+}
+
+pub fn forward(cli: &Cli, found: &Found, dir: &Path, interactive: bool) -> Output {
+    match &cli.command {
+        Command::Daemon => Failure::refused(
+            "the daemon runs on the server as a service; `funade init` starts it there",
+        )
+        .into(),
+        Command::Init { branch, .. } => {
+            init(cli, found, dir, interactive, branch).unwrap_or_else(|output| output)
+        }
+        _ => {
+            let args = forwarded_args(cli, current_branch(dir));
+            match call(&found.server, &script(&args), interactive) {
+                Ok(output) => {
+                    if found.source == Source::Asked {
+                        let _ = remember(&found.server, dir);
+                    }
+                    output
+                }
+                Err(output) => output,
+            }
+        }
+    }
+}
+
+pub fn forwarded_args(cli: &Cli, branch: Option<String>) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+    let mut flag = |name: &str, value: &str| {
+        args.push(format!("--{name}"));
+        args.push(value.to_owned());
+    };
+    match &cli.stage {
+        Some(stage) => flag("stage", stage),
+        None => {
+            if let (Some(branch), false) = (branch, matches!(cli.command, Command::Init { .. })) {
+                flag("caller-branch", &branch);
+            }
+        }
+    }
+    let mut tail: Vec<String> = Vec::new();
+    match &cli.command {
+        Command::Init { app, branch, repo } => {
+            tail.extend([
+                "init".into(),
+                app.clone(),
+                "--branch".into(),
+                branch.clone(),
+            ]);
+            if let Some(repo) = repo {
+                tail.extend(["--repo".into(), repo.display().to_string()]);
+            }
+        }
+        Command::Status => tail.push("status".into()),
+        Command::Plan => tail.push("plan".into()),
+        Command::Deploy => tail.push("deploy".into()),
+        Command::Daemon => tail.push("daemon".into()),
+        Command::Logs {
+            service,
+            errors,
+            build,
+            release,
+        } => {
+            tail.push("logs".into());
+            if *errors {
+                tail.push("--errors".into());
+            }
+            if *build {
+                tail.push("--build".into());
+            }
+            if let Some(release) = release {
+                tail.extend(["--release".into(), release.clone()]);
+            }
+            if let Some(service) = service {
+                tail.extend(["--".into(), service.clone()]);
+            }
+        }
+        Command::Rollback { to } => {
+            tail.push("rollback".into());
+            if let Some(to) = to {
+                tail.extend(["--".into(), to.clone()]);
+            }
+        }
+    }
+    args.extend(tail);
+    args
+}
+
+pub fn quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
+
+const AS_ROOT: &str =
+    "as_root() { if [ \"$(id -u)\" -eq 0 ]; then \"$@\"; else sudo -n \"$@\"; fi; }; trap '' HUP";
+
+fn invocation(args: &[String]) -> String {
+    let line: Vec<String> = std::iter::once(BINARY)
+        .chain(args.iter().map(String::as_str))
+        .map(quote)
+        .collect();
+    format!("as_root {}", line.join(" "))
+}
+
+pub fn script(args: &[String]) -> String {
+    format!("{AS_ROOT}; {}", invocation(args))
+}
+
+pub fn install_script(args: &[String]) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let (pin, url) = if version == "0.0.0" {
+        (
+            String::new(),
+            "https://github.com/TIMMLOPK/funade/releases/latest/download/install.sh".to_owned(),
+        )
+    } else {
+        (
+            format!("v{version}"),
+            format!("https://github.com/TIMMLOPK/funade/releases/download/v{version}/install.sh"),
+        )
+    };
+    let binary = quote(BINARY);
+    let wanted = quote(&format!("funade {version}"));
+    let stale = if pin.is_empty() {
+        String::new()
+    } else {
+        format!(" || [ \"$({binary} --version 2>/dev/null)\" != {wanted} ]")
+    };
+    format!(
+        "{AS_ROOT}; if [ ! -x {binary} ]{stale}; then \
+         installer=$(mktemp) || exit {INSTALL_FAILED}; \
+         curl -fsSL --proto '=https' --tlsv1.2 -o \"$installer\" {url} >&2 \
+         && as_root env FUNADE_VERSION={pin} sh \"$installer\" >&2; \
+         installed=$?; rm -f \"$installer\"; [ $installed -eq 0 ] || exit {INSTALL_FAILED}; fi; {}",
+        invocation(args),
+        url = quote(&url),
+        pin = quote(&pin),
+    )
+}
+
+struct Reached {
+    stdout: String,
+    stderr: String,
+    code: Option<i32>,
+}
+
+fn ssh(server: &Server, script: &str, interactive: bool) -> Result<Reached, Output> {
+    let mut command = Process::new("ssh");
+    if !interactive {
+        command.args(["-o", "BatchMode=yes"]);
+    }
+    command
+        .args(["-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30"])
+        .args(["--", server.as_str(), script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(if interactive {
+            Stdio::inherit()
+        } else {
+            Stdio::piped()
+        });
+    let ran = command.output().map_err(|error| {
+        Output::from(unavailable(format!(
+            "`ssh` could not run on this machine: {error}; install an OpenSSH client"
+        )))
+    })?;
+    Ok(Reached {
+        stdout: String::from_utf8_lossy(&ran.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&ran.stderr).into_owned(),
+        code: ran.status.code(),
+    })
+}
+
+fn call(server: &Server, script: &str, interactive: bool) -> Result<Output, Output> {
+    let reached = ssh(server, script, interactive)?;
+    read(server, &reached, interactive).map(|(ok, json)| Output { ok, json })
+}
+
+fn read(server: &Server, reached: &Reached, interactive: bool) -> Result<(bool, String), Output> {
+    if reached.code == Some(UNREACHABLE) {
+        return Err(unreachable(server, &reached.stderr, interactive));
+    }
+    let reply = reached.stdout.trim();
+    if let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(reply)
+        && let Some(Value::Bool(ok)) = fields.get("ok")
+    {
+        return Ok((*ok, reply.to_owned()));
+    }
+    Err(no_reply(server, reached, interactive))
+}
+
+fn unreachable(server: &Server, stderr: &str, interactive: bool) -> Output {
+    let dest = server.as_str();
+    let login = hint(
+        format!("ssh {dest}"),
+        "a person logs in once by hand to see the problem; Funade only uses the SSH access you already have",
+    );
+    if interactive {
+        let failure = unavailable(format!(
+            "`ssh` could not reach {dest}; its message is above"
+        ));
+        return failed(failure, vec![login]);
+    }
+    let said = last_lines(stderr);
+    let (why, next) = if stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+        (
+            "the server's host key changed since you last connected; this can be an attack, so nothing was sent. Confirm the new key with whoever runs the server before you trust it".to_owned(),
+            vec![hint(
+                format!("ssh-keygen -R {}", host_of(dest)),
+                "a person removes the old key only after confirming the server really changed",
+            )],
+        )
+    } else if stderr.contains("Host key verification failed") {
+        (
+            "this machine has never seen the server's host key, and Funade never skips that check"
+                .to_owned(),
+            vec![hint(
+                format!("ssh {dest}"),
+                "a person connects once, checks the fingerprint and accepts it; then run the command again",
+            )],
+        )
+    } else if stderr.contains("Permission denied") {
+        (
+            "the server refused your SSH key; Funade logs in only with keys, never a password"
+                .to_owned(),
+            vec![
+                hint(
+                    format!("ssh-copy-id {dest}"),
+                    "a person adds their public key to the server",
+                ),
+                login,
+            ],
+        )
+    } else {
+        (
+            "the server could not be reached over SSH".to_owned(),
+            vec![login],
+        )
+    };
+    failed(unavailable(format!("{why}:\n{said}")), next)
+}
+
+fn no_reply(server: &Server, reached: &Reached, interactive: bool) -> Output {
+    let dest = server.as_str();
+    let said = if interactive {
+        "its message is above".to_owned()
+    } else {
+        last_lines(&reached.stderr)
+    };
+    if reached.code == Some(INSTALL_FAILED) {
+        return failed(
+            unavailable(format!(
+                "installing funade on {dest} failed; the server needs curl and access to github.com:\n{said}"
+            )),
+            vec![hint(format!("ssh {dest}"), "a person looks at the server")],
+        );
+    }
+    if reached.stderr.contains("sudo:") {
+        return failed(
+            Failure::refused(format!(
+                "funade runs as root on the server, and sudo there asks for a password, which Funade never sends:\n{said}"
+            )),
+            vec![hint(
+                format!("funade status --server root@{}", host_of(dest)),
+                "log in as root instead, or allow passwordless sudo for this user",
+            )],
+        );
+    }
+    if reached.code == Some(127) {
+        return failed(
+            Failure::not_configured(format!("funade is not installed on {dest}:\n{said}")),
+            vec![hint(
+                format!("funade init <app> --server {dest}"),
+                "install funade on the server and set it up",
+            )],
+        );
+    }
+    failed(
+        unavailable(format!(
+            "funade on {dest} gave no reply; it may be older than this one:\n{said}"
+        )),
+        vec![hint(
+            format!("funade init <app> --server {dest}"),
+            "set the server up again, which installs funade there if it is missing",
+        )],
+    )
+}
+
+fn host_of(dest: &str) -> &str {
+    let bare = dest.strip_prefix("ssh://").unwrap_or(dest);
+    let host = bare.rsplit_once('@').map_or(bare, |(_, host)| host);
+    match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(rest),
+        None => host.split(':').next().unwrap_or(host),
+    }
+}
+
+fn last_lines(text: &str) -> String {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    lines[lines.len().saturating_sub(12)..].join("\n")
+}
+
+fn init(
+    cli: &Cli,
+    found: &Found,
+    dir: &Path,
+    interactive: bool,
+    branch: &str,
+) -> Result<Output, Output> {
+    if run("git", &["rev-parse", "--show-toplevel"], dir).is_err() {
+        return Err(Failure::refused(
+            "run init inside the app's git repository, so funade can remember the server for it",
+        )
+        .into());
+    }
+    let reached = ssh(
+        &found.server,
+        &install_script(&forwarded_args(cli, None)),
+        interactive,
+    )?;
+    let (ok, json) = read(&found.server, &reached, interactive)?;
+    if !ok {
+        return Ok(Output { ok, json });
+    }
+    let mut reply: Value = serde_json::from_str(&json).expect("the reply was read as JSON");
+    let Some(repo) = reply["steps"]
+        .as_array()
+        .and_then(|steps| steps.iter().find(|step| step["what"] == "repo"))
+        .and_then(|step| step["at"].as_str())
+        .filter(|repo| repo.starts_with('/'))
+        .map(str::to_owned)
+    else {
+        return Err(failed(
+            unavailable(format!(
+                "{} answered init without naming its git repository; it may run an older funade, so nothing was remembered here",
+                found.server.as_str()
+            )),
+            vec![hint(
+                format!("ssh {}", found.server.as_str()),
+                "a person checks the version of funade on the server",
+            )],
+        ));
+    };
+    let setting = remember(&found.server, dir)?;
+    let url = found.server.git_url(&repo);
+    let mut next = Vec::new();
+    let remote = match run("git", &["remote", "get-url", REMOTE], dir) {
+        Ok(had) if had.trim() == url => "kept",
+        Ok(had) => {
+            next.push(hint(
+                format!("git remote set-url {REMOTE} {url}"),
+                &format!(
+                    "the git remote `{REMOTE}` points at {}, not this server; change it if that is old",
+                    had.trim()
+                ),
+            ));
+            "kept"
+        }
+        Err(_) => {
+            run("git", &["remote", "add", REMOTE, &url], dir).map_err(|error| {
+                Output::from(Failure::refused(format!(
+                    "the server is set up, but adding the git remote failed: {error}"
+                )))
+            })?;
+            "created"
+        }
+    };
+    if let Some(steps) = reply["steps"].as_array_mut() {
+        steps.push(json!({"what": "server setting", "at": format!(".git/config {SETTING}"), "change": setting}));
+        steps
+            .push(json!({"what": "git remote", "at": format!("{REMOTE} {url}"), "change": remote}));
+    }
+    next.push(hint(
+        format!("git push {REMOTE} {branch}"),
+        "the daemon on the server deploys the pushed head",
+    ));
+    next.push(hint(
+        "funade status".into(),
+        "see the verdict of the first deploy",
+    ));
+    reply["next"] = serde_json::to_value(next).expect("hints serialise");
+    Ok(Output {
+        ok: true,
+        json: serde_json::to_string_pretty(&reply).expect("a reply serialises"),
+    })
+}
+
+fn remember(server: &Server, dir: &Path) -> Result<&'static str, Output> {
+    let had = remembered(dir);
+    if had.as_deref() == Some(server.as_str()) {
+        return Ok("kept");
+    }
+    run("git", &["config", "--local", SETTING, server.as_str()], dir).map_err(|error| {
+        Output::from(Failure::refused(format!(
+            "the server answered, but remembering it in .git/config failed: {error}"
+        )))
+    })?;
+    Ok(if had.is_some() { "updated" } else { "created" })
+}
+
+fn hint(cmd: String, why: &str) -> Hint {
+    Hint {
+        cmd,
+        why: why.into(),
+    }
+}
+
+fn unavailable(detail: String) -> Failure {
+    Failure {
+        code: Code::Unavailable,
+        sha: None,
+        live: None,
+        detail,
+    }
+}
+
+fn failed(failure: Failure, next: Vec<Hint>) -> Output {
+    Reply {
+        ok: false,
+        body: failure,
+        next,
+    }
+    .into()
+}
