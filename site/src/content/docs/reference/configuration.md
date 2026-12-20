@@ -38,13 +38,16 @@ Funade will warn you with `not_configured` if the file contains any unknown fiel
 
 ## The server, on your machine
 
-The config file above lives on the server. On your own machine, Funade remembers only which server runs the app, in your clone's `.git/config`:
+The config file above lives on the server. On your own machine, Funade remembers only which server runs each stage, and which branch the stage follows, in your clone's `.git/config`:
 
 ```sh
-git config funade.server root@203.0.113.7
+git config funade.prod.server root@203.0.113.7
+git config funade.prod.branch main
+git config funade.staging.server root@198.51.100.4
+git config funade.staging.branch develop
 ```
 
-`funade init --server` sets it for you. It is never committed or pushed, so each clone sets it once. `--server` and the `FUNADE_SERVER` environment variable override it for one command. Funade stores no passwords or keys: logging in is up to your `ssh`, your keys and `~/.ssh/config`.
+`funade init --server` sets these for you. On `develop`, commands go to the staging server, and on `main` they go to prod. To use one server for every stage that has none of its own, set `funade.server`. These settings are never committed or pushed, so each clone sets them once. `--server` and the `FUNADE_SERVER` environment variable override them for one command. Funade stores no passwords or keys: logging in is up to your `ssh`, your keys and `~/.ssh/config`.
 
 ## Timeouts & intervals (`policy`)
 

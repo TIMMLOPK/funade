@@ -9,7 +9,7 @@ After running `funade init`, a background service (`funade daemon`) watches your
 
 ## Deploying manually
 
-To run a deploy yourself and wait for the result, from your machine or on the server:
+To run a deploy yourself and wait for the result, from your machine or on the server. With more than one stage, it acts on the stage of the branch you have checked out, or the one you name with `--stage`:
 
 ```sh
 funade deploy

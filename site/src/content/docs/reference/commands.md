@@ -10,10 +10,10 @@ Every command works the same from your own machine and on the server. From your 
 1. `--server user@host`
 2. The `FUNADE_SERVER` environment variable
 3. This machine, if it is a Funade server (it has `/etc/funade/config.json`)
-4. The server remembered for this repository: `funade.server` in `.git/config`, saved by `funade init`
+4. The server remembered for the stage in `.git/config` (`funade.<stage>.server`, saved by `funade init`), then `funade.server` if you set one for every stage
 5. In a terminal, Funade asks. An agent gets a `not_configured` reply instead.
 
-When no `--stage` is given, the stage follows the branch checked out on your machine.
+The stage is `--stage` if you give it. Otherwise it's the remembered stage that follows the branch you have checked out, or the only stage remembered. If several stages are remembered and none follows your branch, Funade asks you to pick one with `--stage` instead of guessing a server.
 
 ## Commands
 

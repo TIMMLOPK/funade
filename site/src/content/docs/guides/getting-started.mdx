@@ -41,11 +41,19 @@ This sets everything up for you—and it's safe to run again later if you want t
 
 Prefer working on the server? Run the installer there and then `sudo funade init shop`. Every command works the same on the server.
 
+Want staging on its own server? Run `init` again for that stage:
+
+```sh
+funade init shop --stage staging --branch develop --server root@198.51.100.4
+```
+
+It adds a `funade-staging` git remote, so `git push funade-staging develop` deploys staging. From then on, Funade sends commands to the server of the stage whose branch you have checked out. On any other branch, pass `--stage`.
+
 ### How Funade keeps your server safe
 
 - It uses your own `ssh` and keys. Funade never asks for, sends, or stores a password or a private key, and it refuses to answer a `sudo` password prompt.
 - It never skips SSH's host-key check. Connect once yourself with `ssh root@203.0.113.7` to check and accept the server's fingerprint. If the key ever changes, Funade stops and says so.
-- It remembers the server only in this clone's `.git/config` (as `funade.server`). That file is never committed or pushed.
+- It remembers each stage's server only in this clone's `.git/config` (as `funade.<stage>.server`). That file is never committed or pushed.
 - An address that `ssh` could mistake for an option, such as one starting with `-`, is refused before anything runs.
 
 You can customize the defaults with flags:
