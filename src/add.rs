@@ -37,8 +37,18 @@ pub struct Request {
     pub item: String,
     pub domain: Option<String>,
     pub service: Option<String>,
+    pub folder: Option<String>,
     pub yes: bool,
     pub dry_run: bool,
+}
+
+impl Request {
+    fn again(&self) -> String {
+        match &self.folder {
+            Some(folder) => format!("{} --dir {folder}", self.item),
+            None => self.item.clone(),
+        }
+    }
 }
 
 pub trait Confirm {
@@ -182,11 +192,23 @@ fn add(
             )],
         )
     })?;
+    let item = match &request.folder {
+        Some(folder) => into_folder(item, &folder_in(folder, root)?),
+        None => item,
+    };
     let flags = flags(&item);
     let plan = plan(&item, root)?;
     let label = source.label();
     if request.dry_run {
-        return Ok(reply(&item, &request.item, label, plan, flags, true, root));
+        return Ok(reply(
+            &item,
+            &request.again(),
+            label,
+            plan,
+            flags,
+            true,
+            root,
+        ));
     }
     if !source.trusted() && !request.yes {
         let review = review(&item, &label, &plan, &flags);
@@ -199,7 +221,7 @@ fn add(
                 ));
             }
             None => {
-                let again = format!("funade add {}", request.item);
+                let again = format!("funade add {}", request.again());
                 return Err(refused(
                     format!(
                         "{label} is not built into funade, so its files need a person's yes; nothing was written"
@@ -219,7 +241,75 @@ fn add(
         }
     }
     write(&plan, root)?;
-    Ok(reply(&item, &request.item, label, plan, flags, false, root))
+    Ok(reply(
+        &item,
+        &request.again(),
+        label,
+        plan,
+        flags,
+        false,
+        root,
+    ))
+}
+
+fn folder_in(folder: &str, root: &Path) -> Result<String, Output> {
+    let folder = safe_target(folder).map_err(|why| refused(format!("--dir: {why}"), vec![]))?;
+    if !root.join(&folder).is_dir() {
+        return Err(refused(
+            format!(
+                "--dir: there is no folder `{folder}` in the repository; give the folder that holds the app's code"
+            ),
+            vec![],
+        ));
+    }
+    Ok(folder)
+}
+
+pub fn into_folder(item: Item, folder: &str) -> Item {
+    let files = item
+        .files
+        .into_iter()
+        .map(|file| {
+            if is_compose(&file.target) && !file.target.contains('/') {
+                File {
+                    content: rebase(&file.content, folder),
+                    target: file.target,
+                }
+            } else {
+                File {
+                    target: format!("{folder}/{}", file.target),
+                    content: file.content,
+                }
+            }
+        })
+        .collect();
+    Item {
+        name: item.name,
+        files,
+    }
+}
+
+pub fn rebase(compose: &str, folder: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in compose.lines() {
+        let body = line.trim_start();
+        let indent = &line[..line.len() - body.len()];
+        let moved = ["build:", "context:"].iter().find_map(|key| {
+            let value = body.strip_prefix(key)?.trim();
+            let value = value.trim_matches(|c| c == '"' || c == '\'');
+            let rest = match value {
+                "." | "./" => String::new(),
+                _ => format!("/{}", value.strip_prefix("./")?.trim_end_matches('/')),
+            };
+            Some(format!("{indent}{key} ./{folder}{rest}"))
+        });
+        out.push(moved.unwrap_or_else(|| line.to_owned()));
+    }
+    let mut text = out.join("\n");
+    if compose.ends_with('\n') {
+        text.push('\n');
+    }
+    text
 }
 
 pub fn resolve(item: &str, dir: &Path, root: &Path) -> Result<Source, Output> {
@@ -760,6 +850,12 @@ pub fn caddyfile(domain: &str, service: &str) -> String {
 }
 
 fn proxy(request: &Request, root: &Path) -> Result<Reply<Added>, Output> {
+    if request.folder.is_some() {
+        return Err(refused(
+            "--dir goes with an item; the Caddyfile always sits at the root of the repository",
+            vec![],
+        ));
+    }
     let ask = hint(
         &format!("funade add {PROXY} --domain {EXAMPLE_DOMAIN}"),
         "ask the person which domain serves the app; its DNS must point at the server",

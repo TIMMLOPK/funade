@@ -86,6 +86,12 @@ pub enum Command {
         )]
         service: Option<String>,
         #[arg(
+            long = "dir",
+            value_name = "FOLDER",
+            help = "Put the item's files in this folder of the repository, for an app in a subfolder. Compose files stay at the root and build from the folder"
+        )]
+        folder: Option<String>,
+        #[arg(
             long,
             help = "Write an item that is not built in without asking; only once a person has read it"
         )]

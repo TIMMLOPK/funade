@@ -40,7 +40,7 @@ Every command prints one JSON object. Read `ok`, then follow `next`.
 | `funade logs [service]` | The last lines of each service of the live release. `--release <sha>` reads another release, including one that failed and was removed. `--errors` keeps only lines that look like errors. `--build` gives the build output. |
 | `funade rollback [sha]` | Moves traffic back to a release that passed. With no commit it picks the one that was live before. |
 | `funade init <app> --server <user@host>` | Sets up a new server for this app over SSH and remembers it. Run it only when the person asks for a new server. |
-| `funade add <item>` | Writes the deploy files of a stack into the repository: `static`, `node`, `python`, `go`, `rust` or `worker`. `funade add proxy --domain <domain>` writes the `Caddyfile`; ask the person for the domain. Runs on this machine, never overwrites a file, and the new files still need a commit. |
+| `funade add <item>` | Writes the deploy files of a stack into the repository: `static`, `node`, `python`, `go`, `rust` or `worker`; add `--dir <folder>` when the app lives in a subfolder. `funade add proxy --domain <domain>` writes the `Caddyfile`; ask the person for the domain. Runs on this machine, never overwrites a file, and the new files still need a commit. |
 
 Add `--stage <name>` when the app has more than one stage and you are not on that stage's branch.
 

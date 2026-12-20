@@ -26,6 +26,16 @@ A namespace comes from the `registries` map in `components.json` at the root of 
 }
 ```
 
+## Apps in a subfolder
+
+When the app's code lives in a folder of the repository, as in a monorepo, pass `--dir`:
+
+```sh
+funade add static --dir site
+```
+
+The item's files go into `site/`. A Compose file stays at the root, because funade reads it from there, and its build contexts move to the folder: `build: .` becomes `build: ./site`. Other relative paths in the Compose file, like bind mounts and `env_file`, are left as written.
+
 ## Items from other people
 
 Copying deploy files from someone else hands them a say over your server, so `funade add` is careful with anything that isn't built in:

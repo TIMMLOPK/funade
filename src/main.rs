@@ -47,6 +47,7 @@ fn run(cli: &Cli) -> Result<Output, Failure> {
         item,
         domain,
         service,
+        folder,
         yes,
         dry_run,
     } = &cli.command
@@ -60,6 +61,7 @@ fn run(cli: &Cli) -> Result<Output, Failure> {
             item: item.clone(),
             domain: domain.clone(),
             service: service.clone(),
+            folder: folder.clone(),
             yes: *yes,
             dry_run: *dry_run,
         };

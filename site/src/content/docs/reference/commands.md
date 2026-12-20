@@ -40,6 +40,7 @@ The stage is `--stage` if you give it. Otherwise it's the remembered stage that 
 | `--build` | `logs` | Shows Docker build output instead of app logs. |
 | `--domain <domain>` | `add proxy` | The domain that serves the app, or `:80` for plain HTTP on every address. |
 | `--service <name>` | `add proxy` | The Compose service to route. Found from `compose.yaml` when only one service has a port. |
+| `--dir <folder>` | `add` | For an app in a subfolder: puts the item's files in that folder. Compose files stay at the root, with their build contexts pointed at the folder. |
 | `--dry-run` | `add` | Writes nothing. The reply shows every file with its content, and any flagged setting. |
 | `--yes` | `add` | Writes an item that is not built in without asking. Use it only after a person has read the files. |
 | `--branch <name>` | `init` | Git branch to deploy from (default: `main`). |

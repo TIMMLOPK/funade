@@ -404,3 +404,80 @@ fn init_without_a_known_stack_or_domain_only_hints() {
     assert_eq!(filled.next[0].cmd, "funade add proxy --domain example.com");
     assert!(!dir.join("Caddyfile").exists());
 }
+
+#[test]
+fn dir_puts_the_files_in_the_folder_and_the_compose_file_at_the_root() {
+    let dir = repo();
+    fs::create_dir_all(dir.join("site")).unwrap();
+    let request = Request {
+        folder: Some("./site/".into()),
+        ..asked("static")
+    };
+    let (ok, reply) = add(&dir, request, &mut Answer(None, vec![]));
+    assert!(ok, "{reply}");
+    let targets: Vec<&str> = reply["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["target"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        targets,
+        ["site/Dockerfile", "compose.yaml", "site/.dockerignore"]
+    );
+    let compose = fs::read_to_string(dir.join("compose.yaml")).unwrap();
+    assert!(compose.contains("    build: ./site\n"), "{compose}");
+    assert!(!dir.join("Dockerfile").exists());
+}
+
+#[test]
+fn dir_must_be_a_folder_inside_the_repository() {
+    let dir = repo();
+    for folder in ["../elsewhere", "missing", ".git"] {
+        let request = Request {
+            folder: Some(folder.into()),
+            ..asked("go")
+        };
+        let (ok, reply) = add(&dir, request, &mut Answer(None, vec![]));
+        assert!(!ok, "{folder}");
+        assert!(
+            reply["detail"].as_str().unwrap().starts_with("--dir"),
+            "{reply}"
+        );
+    }
+    let request = Request {
+        folder: Some("site".into()),
+        domain: Some("x.dev".into()),
+        ..asked("proxy")
+    };
+    assert!(!add(&dir, request, &mut Answer(None, vec![])).0);
+}
+
+#[test]
+fn rebase_moves_build_contexts_and_nothing_else() {
+    let compose = "services:\n  web:\n    build: .\n    volumes:\n      - ./data:/data\n  api:\n    build:\n      context: \"./api/\"\n      dockerfile: Dockerfile\n  db:\n    image: postgres\n";
+    assert_eq!(
+        add::rebase(compose, "app"),
+        "services:\n  web:\n    build: ./app\n    volumes:\n      - ./data:/data\n  api:\n    build:\n      context: ./app/api\n      dockerfile: Dockerfile\n  db:\n    image: postgres\n"
+    );
+}
+
+#[test]
+fn an_outside_item_hint_keeps_the_dir() {
+    let dir = repo();
+    fs::create_dir_all(dir.join("app")).unwrap();
+    fs::write(
+        dir.join("item.json"),
+        item(json!([file("compose.yaml", "services: {}\n")])),
+    )
+    .unwrap();
+    let request = Request {
+        folder: Some("app".into()),
+        ..asked("./item.json")
+    };
+    let (_, reply) = add(&dir, request, &mut Answer(None, vec![]));
+    assert_eq!(
+        reply["next"][0]["cmd"],
+        "funade add ./item.json --dir app --dry-run"
+    );
+}

@@ -18,6 +18,11 @@
           "path": "registry/static/compose.yaml",
           "type": "registry:file",
           "target": "compose.yaml"
+        },
+        {
+          "path": "registry/static/.dockerignore",
+          "type": "registry:file",
+          "target": ".dockerignore"
         }
       ]
     },
@@ -36,6 +41,11 @@
           "path": "registry/node/compose.yaml",
           "type": "registry:file",
           "target": "compose.yaml"
+        },
+        {
+          "path": "registry/node/.dockerignore",
+          "type": "registry:file",
+          "target": ".dockerignore"
         }
       ]
     },

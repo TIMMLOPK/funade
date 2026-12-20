@@ -5,16 +5,17 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 fn main() {
-    println!("cargo:rerun-if-changed=registry");
+    println!("cargo:rerun-if-changed=site/registry");
     let index: Value = serde_json::from_str(
-        &fs::read_to_string("registry/registry.json").expect("registry/registry.json is readable"),
+        &fs::read_to_string("site/registry/registry.json")
+            .expect("site/registry/registry.json is readable"),
     )
-    .expect("registry/registry.json is JSON");
+    .expect("site/registry/registry.json is JSON");
     let mut entries = String::new();
     for item in index["items"].as_array().expect("the registry lists items") {
         let mut item = item.clone();
         for file in item["files"].as_array_mut().expect("an item lists files") {
-            let path = file["path"].as_str().expect("a file has a path").to_owned();
+            let path = format!("site/{}", file["path"].as_str().expect("a file has a path"));
             println!("cargo:rerun-if-changed={path}");
             let content = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
             file["content"] = json!(content);
