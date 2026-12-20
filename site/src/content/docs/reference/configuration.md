@@ -47,7 +47,7 @@ git config funade.staging.server root@198.51.100.4
 git config funade.staging.branch develop
 ```
 
-`funade init --server` sets these for you. On `develop`, commands go to the staging server, and on `main` they go to prod. To use one server for every stage that has none of its own, set `funade.server`. These settings are never committed or pushed, so each clone sets them once. `--server` and the `FUNADE_SERVER` environment variable override them for one command. Funade stores no passwords or keys: logging in is up to your `ssh`, your keys and `~/.ssh/config`.
+`funade init --server` sets these for you. On `develop`, commands go to the staging server, and on `main` they go to prod. To use one server for every stage that has none of its own, set `funade.server`. These settings are never committed or pushed, so each clone sets them once. `--server` and the `FUNADE_SERVER` environment variable override them for one command. Funade stores no passwords or keys of its own: logging in is up to your `ssh`, your keys and `~/.ssh/config`. When the server refuses your keys, `init` in a terminal can copy the server's key file into `~/.ssh` and add a `Host` entry for it, once you agree. `funade servers` shows what each stage's server resolves to and whether logging in works.
 
 ## Timeouts & intervals (`policy`)
 

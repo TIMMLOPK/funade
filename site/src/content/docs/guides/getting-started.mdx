@@ -30,6 +30,8 @@ funade init shop --server root@203.0.113.7
 
 Leave out `--server` in a terminal and Funade asks for the address. You can give any address `ssh` accepts: `user@host`, `ssh://user@host:2222`, or a `Host` alias from `~/.ssh/config`.
 
+If the server refuses your keys, which is common on a new cloud server or when only an app like Termius holds the key, `init` asks for the key file (the `.pem` from your cloud provider) in a terminal. It checks that the key logs in, then, once you agree, copies it into `~/.ssh` and adds a `Host` entry to `~/.ssh/config`, so Funade, `git` and Terminal all use it.
+
 This sets everything up for you—and it's safe to run again later if you want to change options:
 
 - Installs `funade` on the server at `/usr/local/bin/funade` if it isn't there yet

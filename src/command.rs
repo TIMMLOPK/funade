@@ -49,6 +49,11 @@ fn on_server(command: &Command, stage: &Stage, engine: &Engine) -> Result<Output
             return Err(Failure::refused("`plan` is not built yet"));
         }
         Command::Daemon => return Err(Failure::refused("the daemon is not a one-stage command")),
+        Command::Servers => {
+            return Err(Failure::refused(
+                "`servers` runs on your machine, in the app's repository",
+            ));
+        }
         Command::Init { .. } => {
             return Err(Failure::refused("init sets up a server"));
         }

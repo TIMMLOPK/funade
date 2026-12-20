@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -12,6 +13,7 @@ use funade::init::{self, Setup};
 use funade::release::validate_name;
 use funade::remote;
 use funade::scenario;
+use funade::servers;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -40,6 +42,9 @@ fn run(cli: &Cli) -> Result<Output, Failure> {
         }
     }
     let here = Path::new(".");
+    if matches!(cli.command, Command::Servers) {
+        return Ok(servers::run(cli, here, std::io::stdout().is_terminal()));
+    }
     let interactive = remote::interactive();
     match remote::find(cli, here, interactive) {
         Ok(Some(found)) => return Ok(remote::forward(cli, &found, here, interactive)),

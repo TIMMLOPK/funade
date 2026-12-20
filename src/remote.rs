@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 use std::env;
-use std::io::{self, BufRead, IsTerminal, Write};
-use std::path::Path;
+use std::io::{self, BufRead, IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
+use std::thread;
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::cli::{Cli, Command};
@@ -12,6 +14,7 @@ use crate::config::{Config, current_branch};
 use crate::contract::{Code, Failure, Hint, Reply};
 use crate::host::run;
 use crate::init::BINARY;
+use crate::key::{Rescue, SystemSsh};
 use crate::release::validate_name;
 
 pub const SETTING: &str = "funade.server";
@@ -393,6 +396,7 @@ pub fn forwarded_args(cli: &Cli, picked: Option<&str>, branch: Option<String>) -
         Command::Plan => tail.push("plan".into()),
         Command::Deploy => tail.push("deploy".into()),
         Command::Daemon => tail.push("daemon".into()),
+        Command::Servers => tail.push("servers".into()),
         Command::Logs {
             service,
             errors,
@@ -491,21 +495,40 @@ fn ssh(server: &Server, script: &str, interactive: bool) -> Result<Reached, Outp
         .args(["--", server.as_str(), script])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(if interactive {
-            Stdio::inherit()
-        } else {
-            Stdio::piped()
-        });
-    let ran = command.output().map_err(|error| {
+        .stderr(Stdio::piped());
+    let no_ssh = |error: io::Error| {
         Output::from(unavailable(format!(
             "`ssh` could not run on this machine: {error}; install an OpenSSH client"
         )))
-    })?;
+    };
+    let mut child = command.spawn().map_err(no_ssh)?;
+    let errors = child.stderr.take().expect("stderr is piped");
+    let echo = thread::spawn(move || tee(errors, interactive));
+    let ran = child.wait_with_output().map_err(no_ssh)?;
     Ok(Reached {
         stdout: String::from_utf8_lossy(&ran.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&ran.stderr).into_owned(),
+        stderr: echo.join().unwrap_or_default(),
         code: ran.status.code(),
     })
+}
+
+fn tee(mut from: impl Read, show: bool) -> String {
+    let mut seen = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        match from.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                if show {
+                    let _ = io::stderr().write_all(&chunk[..read]);
+                }
+                seen.extend_from_slice(&chunk[..read]);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&seen).into_owned()
 }
 
 fn call(server: &Server, script: &str, interactive: bool) -> Result<Output, Output> {
@@ -526,64 +549,101 @@ fn read(server: &Server, reached: &Reached, interactive: bool) -> Result<(bool, 
     Err(no_reply(server, reached, interactive))
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Login {
+    Ok,
+    Refused,
+    HostKeyUnknown,
+    HostKeyChanged,
+    Unreachable,
+}
+
+impl Login {
+    pub fn from_stderr(stderr: &str) -> Login {
+        if stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+            Login::HostKeyChanged
+        } else if stderr.contains("Host key verification failed") {
+            Login::HostKeyUnknown
+        } else if stderr.contains("Permission denied") {
+            Login::Refused
+        } else {
+            Login::Unreachable
+        }
+    }
+}
+
+pub fn check_login(dest: &str) -> (Login, String) {
+    let ran = Process::new("ssh")
+        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
+        .args(["--", dest, "true"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output();
+    match ran {
+        Ok(ran) if ran.status.success() => (Login::Ok, String::new()),
+        Ok(ran) => {
+            let stderr = String::from_utf8_lossy(&ran.stderr);
+            (Login::from_stderr(&stderr), last_lines(&stderr))
+        }
+        Err(error) => (Login::Unreachable, format!("`ssh` could not run: {error}")),
+    }
+}
+
 fn unreachable(server: &Server, stderr: &str, interactive: bool) -> Output {
     let dest = server.as_str();
     let login = hint(
         format!("ssh {dest}"),
         "a person logs in once by hand to see the problem; Funade only uses the SSH access you already have",
     );
-    if interactive {
-        let failure = unavailable(format!(
-            "`ssh` could not reach {dest}; its message is above"
-        ));
-        return failed(failure, vec![login]);
-    }
-    let said = last_lines(stderr);
-    let (why, next) = if stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
-        (
-            "the server's host key changed since you last connected; this can be an attack, so nothing was sent. Confirm the new key with whoever runs the server before you trust it".to_owned(),
+    let (why, next) = match Login::from_stderr(stderr) {
+        Login::HostKeyChanged => (
+            "the server's host key changed since you last connected; this can be an attack, so nothing was sent. Confirm the new key with whoever runs the server before you trust it",
             vec![hint(
                 format!("ssh-keygen -R {}", host_of(dest)),
                 "a person removes the old key only after confirming the server really changed",
             )],
-        )
-    } else if stderr.contains("Host key verification failed") {
-        (
-            "this machine has never seen the server's host key, and Funade never skips that check"
-                .to_owned(),
+        ),
+        Login::HostKeyUnknown => (
+            "this machine has never seen the server's host key, and Funade never skips that check",
             vec![hint(
                 format!("ssh {dest}"),
                 "a person connects once, checks the fingerprint and accepts it; then run the command again",
             )],
-        )
-    } else if stderr.contains("Permission denied") {
-        (
-            "the server refused your SSH key; Funade logs in only with keys, never a password"
-                .to_owned(),
+        ),
+        Login::Refused => (
+            "the server refused every SSH key that `ssh` on this machine offered; apps like Termius keep their own keys, which `ssh` cannot use, and Funade logs in only with keys, never a password",
             vec![
                 hint(
-                    format!("ssh-copy-id {dest}"),
-                    "a person adds their public key to the server",
+                    format!("ssh -i <key-file> {dest}"),
+                    "a cloud server such as EC2 takes only the key pair it was made with: log in with that key file, then name it as IdentityFile for this host in ~/.ssh/config",
                 ),
-                login,
+                hint(
+                    format!("ssh-copy-id {dest}"),
+                    "a person who can already log in another way adds their public key to the server",
+                ),
             ],
-        )
-    } else {
-        (
-            "the server could not be reached over SSH".to_owned(),
-            vec![login],
-        )
+        ),
+        Login::Ok | Login::Unreachable => ("the server could not be reached over SSH", vec![login]),
     };
-    failed(unavailable(format!("{why}:\n{said}")), next)
+    failed(
+        unavailable(format!("{why}:\n{}", said(stderr, interactive))),
+        next,
+    )
+}
+
+fn said(stderr: &str, interactive: bool) -> String {
+    if interactive {
+        "ssh's message is above".to_owned()
+    } else {
+        last_lines(stderr)
+    }
 }
 
 fn no_reply(server: &Server, reached: &Reached, interactive: bool) -> Output {
     let dest = server.as_str();
-    let said = if interactive {
-        "its message is above".to_owned()
-    } else {
-        last_lines(&reached.stderr)
-    };
+    let said = said(&reached.stderr, interactive);
     if reached.code == Some(INSTALL_FAILED) {
         return failed(
             unavailable(format!(
@@ -623,7 +683,7 @@ fn no_reply(server: &Server, reached: &Reached, interactive: bool) -> Output {
     )
 }
 
-fn host_of(dest: &str) -> &str {
+pub fn host_of(dest: &str) -> &str {
     let bare = dest.strip_prefix("ssh://").unwrap_or(dest);
     let host = bare.rsplit_once('@').map_or(bare, |(_, host)| host);
     match host.strip_prefix('[') {
@@ -653,12 +713,17 @@ fn init(
         )
         .into());
     }
-    let reached = ssh(
-        &found.server,
-        &install_script(&forwarded_args(cli, None, None)),
-        interactive,
-    )?;
-    let (ok, json) = read(&found.server, &reached, interactive)?;
+    let script = install_script(&forwarded_args(cli, None, None));
+    let mut server = found.server.clone();
+    let mut reached = ssh(&server, &script, interactive)?;
+    if interactive
+        && refused_key(&reached)
+        && let Some(alias) = rescue_key(cli, found)
+    {
+        server = alias;
+        reached = ssh(&server, &script, interactive)?;
+    }
+    let (ok, json) = read(&server, &reached, interactive)?;
     if !ok {
         return Ok(Output { ok, json });
     }
@@ -673,10 +738,10 @@ fn init(
         return Err(failed(
             unavailable(format!(
                 "{} answered init without naming its git repository; it may run an older funade, so nothing was remembered here",
-                found.server.as_str()
+                server.as_str()
             )),
             vec![hint(
-                format!("ssh {}", found.server.as_str()),
+                format!("ssh {}", server.as_str()),
                 "a person checks the version of funade on the server",
             )],
         ));
@@ -690,14 +755,14 @@ fn init(
         );
     let branch = reply["branch"].as_str().unwrap_or(branch).to_owned();
     let server_key = stage_key(&stage, "server");
-    let setting = put_setting(&server_key, found.server.as_str(), dir)?;
+    let setting = put_setting(&server_key, server.as_str(), dir)?;
     let branch_setting = put_setting(&stage_key(&stage, "branch"), &branch, dir)?;
     let setting = match (setting, branch_setting) {
         ("kept", "kept") => "kept",
         ("created", _) => "created",
         _ => "updated",
     };
-    let url = found.server.git_url(&repo);
+    let url = server.git_url(&repo);
     let mut next = Vec::new();
     let (remote, change) = add_remote(&stage, &url, dir, &mut next)?;
     if let Some(steps) = reply["steps"].as_array_mut() {
@@ -720,6 +785,30 @@ fn init(
         ok: true,
         json: serde_json::to_string_pretty(&reply).expect("a reply serialises"),
     })
+}
+
+fn refused_key(reached: &Reached) -> bool {
+    reached.code == Some(UNREACHABLE) && reached.stderr.contains("Permission denied")
+}
+
+fn rescue_key(cli: &Cli, found: &Found) -> Option<Server> {
+    let Command::Init { app, .. } = &cli.command else {
+        return None;
+    };
+    let stage = found
+        .stage
+        .as_deref()
+        .or(cli.stage.as_deref())
+        .unwrap_or(DEFAULT_STAGE);
+    let home = PathBuf::from(env::var_os("HOME")?);
+    let alias = Rescue {
+        home: &home,
+        ssh: &SystemSsh,
+        input: &mut io::stdin().lock(),
+        out: &mut io::stderr(),
+    }
+    .run(found.server.as_str(), &format!("funade-{app}-{stage}"))?;
+    Server::parse(&alias).ok()
 }
 
 fn add_remote(
@@ -793,4 +882,37 @@ fn failed(failure: Failure, next: Vec<Hint>) -> Output {
         next,
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply(output: &Output) -> Value {
+        serde_json::from_str(&output.json).unwrap()
+    }
+
+    #[test]
+    fn a_refused_key_is_named_even_when_ssh_spoke_to_the_terminal() {
+        let server = Server::parse("ec2-user@h").unwrap();
+        let stderr = "Warning: Permanently added 'h' (ED25519) to the list of known hosts.\n\
+                      ec2-user@h: Permission denied (publickey,gssapi-keyex,gssapi-with-mic).\n";
+
+        let got = reply(&unreachable(&server, stderr, true));
+
+        assert_eq!(got["code"], "unavailable");
+        let detail = got["detail"].as_str().unwrap();
+        assert!(detail.contains("refused every SSH key"), "{detail}");
+        assert!(detail.ends_with("ssh's message is above"), "{detail}");
+        assert!(!detail.contains("Permission denied"), "{detail}");
+        assert_eq!(got["next"][0]["cmd"], "ssh -i <key-file> ec2-user@h");
+        assert_eq!(got["next"][1]["cmd"], "ssh-copy-id ec2-user@h");
+    }
+
+    #[test]
+    fn tee_keeps_every_byte_it_passes_on() {
+        let text = "line one\nline two\n".repeat(1000);
+
+        assert_eq!(tee(text.as_bytes(), false), text);
+    }
 }

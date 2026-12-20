@@ -63,6 +63,10 @@ pub enum Command {
         )]
         release: Option<String>,
     },
+    #[command(
+        about = "The server of each stage of this repository, how ssh reaches it, and whether logging in works"
+    )]
+    Servers,
     #[command(about = "Keep every stage on what git wants, for as long as the server is up")]
     Daemon,
     #[command(about = "Go back to an earlier release that passed")]

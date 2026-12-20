@@ -12,12 +12,21 @@ use serde_json::{Value, json};
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 const SSH: &str = r#"#!/bin/sh
+if [ "$1" = -G ]; then
+  case "$3" in
+    *@*) printf 'hostname %s\nuser %s\nport 22\n' "${3#*@}" "${3%@*}" ;;
+    *) printf 'hostname %s\nuser me\nport 22\n' "$3" ;;
+  esac
+  exit 0
+fi
 printf '%s\n' "$*" >> "$FAKE/ssh.log"
 while [ "$1" != "--" ]; do shift; done
 shift
 printf '%s' "$1" > "$FAKE/dest"
+if [ -n "$FAKE_SSH_FAIL" ] && [ "${FAKE_SSH_FAIL_FOR:-$1}" = "$1" ]; then
+  printf '%s\n' "$FAKE_SSH_FAIL" >&2; exit 255
+fi
 shift
-if [ -n "$FAKE_SSH_FAIL" ]; then printf '%s\n' "$FAKE_SSH_FAIL" >&2; exit 255; fi
 script=$(printf '%s' "$1" | sed "s#/usr/local/bin/funade#$FAKE/funade#g")
 exec sh -c "$script"
 "#;
@@ -246,6 +255,27 @@ fn an_unknown_host_key_stops_and_says_how_a_person_checks_it() {
     assert_eq!(got["code"], "unavailable");
     assert_eq!(got["next"][0]["cmd"], "ssh root@h");
     assert!(got["detail"].as_str().unwrap().contains("never skips"));
+}
+
+#[test]
+fn a_refused_key_says_how_to_log_in_with_the_right_one() {
+    let bed = Bed::new();
+
+    let (ok, got) = bed.funade(
+        &["status", "--server", "ec2-user@h"],
+        &[(
+            "FAKE_SSH_FAIL",
+            "ec2-user@h: Permission denied (publickey,gssapi-keyex,gssapi-with-mic).",
+        )],
+    );
+
+    assert!(!ok);
+    assert_eq!(got["code"], "unavailable");
+    let detail = got["detail"].as_str().unwrap();
+    assert!(detail.contains("refused every SSH key"), "{detail}");
+    assert!(detail.contains("Permission denied (publickey"), "{detail}");
+    assert_eq!(got["next"][0]["cmd"], "ssh -i <key-file> ec2-user@h");
+    assert_eq!(got["next"][1]["cmd"], "ssh-copy-id ec2-user@h");
 }
 
 #[test]
@@ -658,4 +688,108 @@ fn an_unknown_stage_with_no_server_says_how_to_set_one_up_for_it() {
     let cmd = got["next"][0]["cmd"].as_str().unwrap();
     assert_eq!(cmd, "funade init <app> --stage qa --server user@host");
     cli::parse(cmd).unwrap();
+}
+
+fn remember(bed: &Bed, stage: &str, server: &str, branch: &str) {
+    git(
+        &bed.repo,
+        &["config", &format!("funade.{stage}.server"), server],
+    );
+    git(
+        &bed.repo,
+        &["config", &format!("funade.{stage}.branch"), branch],
+    );
+}
+
+#[test]
+fn servers_lists_each_stage_with_how_ssh_reaches_it() {
+    let bed = Bed::new();
+    on_branch(&bed, "develop");
+    remember(&bed, "prod", "ec2-user@h1", "main");
+    remember(&bed, "staging", "root@h2", "develop");
+
+    let (ok, got) = bed.funade(&["servers"], &[]);
+
+    assert!(ok, "{got}");
+    let stages = got["stages"].as_array().unwrap();
+    assert_eq!(stages.len(), 2);
+    assert_eq!(stages[0]["stage"], "prod");
+    assert_eq!(stages[0]["server"], "ec2-user@h1");
+    assert_eq!(stages[0]["branch"], "main");
+    assert_eq!(stages[0]["current"], false);
+    assert_eq!(stages[0]["ssh"]["host"], "h1");
+    assert_eq!(stages[0]["ssh"]["user"], "ec2-user");
+    assert_eq!(stages[0]["login"], "ok");
+    assert_eq!(stages[1]["stage"], "staging");
+    assert_eq!(stages[1]["current"], true);
+    assert_eq!(got["next"][0]["cmd"], "funade status");
+}
+
+#[test]
+fn servers_fails_when_a_login_fails_and_says_how_to_fix_it() {
+    let bed = Bed::new();
+    remember(&bed, "prod", "ec2-user@h1", "main");
+    remember(&bed, "staging", "root@h2", "develop");
+
+    let (ok, got) = bed.funade(
+        &["servers"],
+        &[
+            ("FAKE_SSH_FAIL", "root@h2: Permission denied (publickey)."),
+            ("FAKE_SSH_FAIL_FOR", "root@h2"),
+        ],
+    );
+
+    assert!(!ok);
+    assert_eq!(got["stages"][0]["login"], "ok");
+    assert_eq!(got["stages"][1]["login"], "refused");
+    assert!(
+        got["stages"][1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Permission denied")
+    );
+    assert_eq!(got["next"][0]["cmd"], "funade init <app> --stage staging");
+}
+
+#[test]
+fn servers_shows_the_server_for_every_stage_and_one_stage_on_request() {
+    let bed = Bed::new();
+    remember(&bed, "prod", "ec2-user@h1", "main");
+    git(&bed.repo, &["config", "funade.server", "root@h3"]);
+
+    let (_, all) = bed.funade(&["servers"], &[]);
+    let (_, one) = bed.funade(&["servers", "--stage", "prod"], &[]);
+    let (ok, unknown) = bed.funade(&["servers", "--stage", "qa"], &[]);
+
+    assert_eq!(all["stages"][1]["stage"], "*");
+    assert_eq!(all["stages"][1]["server"], "root@h3");
+    assert_eq!(one["stages"].as_array().unwrap().len(), 1);
+    assert!(!ok);
+    assert_eq!(unknown["code"], "refused");
+}
+
+#[test]
+fn servers_with_nothing_remembered_says_how_to_set_one_up() {
+    let bed = Bed::new();
+
+    let (ok, got) = bed.funade(&["servers"], &[]);
+
+    assert!(!ok);
+    assert_eq!(got["code"], "not_configured");
+    assert_eq!(
+        got["next"][0]["cmd"],
+        "funade init <app> --server user@host"
+    );
+    assert!(!bed.ssh_ran());
+}
+
+#[test]
+fn servers_never_runs_on_a_server_named_by_the_flag() {
+    let bed = Bed::new();
+
+    let (ok, got) = bed.funade(&["servers", "--server", "root@h"], &[]);
+
+    assert!(!ok);
+    assert_eq!(got["code"], "refused");
+    assert!(!bed.ssh_ran());
 }

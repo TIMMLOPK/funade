@@ -3,7 +3,7 @@ title: Replies
 description: What Funade's JSON output looks like.
 ---
 
-Every Funade command prints a single JSON object. The command exits with `0` when `ok` is `true`, and non-zero when something fails.
+Every Funade command prints a single JSON object. The one exception is `funade servers` in a terminal, which prints a table instead. The command exits with `0` when `ok` is `true`, and non-zero when something fails.
 
 ```json
 {

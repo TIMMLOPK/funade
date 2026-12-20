@@ -20,6 +20,7 @@ The stage is `--stage` if you give it. Otherwise it's the remembered stage that 
 | Command | What it does |
 | --- | --- |
 | `funade init <app>` | Sets up your server for an app (installs `funade`, creates the Git repo and config, starts Caddy and the background service). Safe to run again. From your machine, it also remembers the server and adds a `funade` git remote. |
+| `funade servers` | Lists the server of each stage remembered in this repository: the branch it follows, the host, user and key `ssh` uses for it, and whether logging in works. Runs on your machine only. Prints a table in a terminal and JSON otherwise; `ok` is false when any login fails. |
 | `funade deploy` | Builds and deploys the latest commit on the stage's branch, waiting until health checks finish. |
 | `funade status` | Shows what's currently live, what commit is on your branch, and container health. |
 | `funade logs [service]` | Shows recent logs for the live app (or just one service). |
