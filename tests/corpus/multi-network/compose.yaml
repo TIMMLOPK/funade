@@ -1,0 +1,21 @@
+services:
+  web:
+    image: busybox:1.36
+    command: ["httpd", "-f", "-p", "3000"]
+    expose: ["3000"]
+    environment:
+      DB_HOST: db
+    networks: [frontend, backend]
+  db:
+    image: busybox:1.36
+    command: ["sh", "-c", "while true; do sleep 30; done"]
+    networks:
+      backend:
+        ipv4_address: 172.28.5.10
+networks:
+  frontend: {}
+  backend:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.28.5.0/24

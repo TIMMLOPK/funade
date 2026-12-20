@@ -33,7 +33,7 @@ Each push to the stage's branch is deployed by the daemon.
  Prepare your app
 
 - Your repository has a Compose file that describes its services.
-- A service takes traffic only if the repository's `Caddyfile` imports `funade/<service>.caddy`.
+- A service takes traffic only if the repository's `Caddyfile` imports `funade/<service>.caddy`. An app with no such service, like a worker or a TCP server, still deploys: its services are replaced in place.
 - Give each such service a `healthcheck` in the Compose file. Without one, Funade can only check that it stays up.
 
 ## Check before you deploy

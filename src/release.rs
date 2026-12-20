@@ -1,7 +1,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use crate::model::Sha;
+
+pub fn validate_name(kind: &str, name: &str) -> Result<(), CompileError> {
+    let starts_well = name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit());
+    let only_allowed = name
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if starts_well && only_allowed {
+        return Ok(());
+    }
+    Err(CompileError::Malformed(format!(
+        "the {kind} name `{name}` must be lowercase letters, digits and hyphens"
+    )))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -12,17 +27,8 @@ pub struct Target {
 
 impl Target {
     pub fn new(app: &str, stage: &str, sha: Sha) -> Result<Self, CompileError> {
-        for (what, name) in [("app", app), ("stage", stage)] {
-            let ok = name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-                && name
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-            if !ok {
-                return Err(CompileError::Malformed(format!(
-                    "the {what} name `{name}` must be lowercase letters, digits and hyphens"
-                )));
-            }
-        }
+        validate_name("app", app)?;
+        validate_name("stage", stage)?;
         Ok(Target {
             app: app.into(),
             stage: stage.into(),
@@ -43,7 +49,8 @@ impl Target {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Rollout {
     Beside,
     InPlace,
@@ -51,14 +58,14 @@ pub enum Rollout {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Facts {
+pub struct ServiceFact {
     pub name: String,
     pub ports: Vec<u16>,
-    pub keeps_data: bool,
     pub runs_to_completion: bool,
+    pub single_copy: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Service {
     pub name: String,
     pub rollout: Rollout,
@@ -97,51 +104,69 @@ pub struct Emitted {
     pub by_hand: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    pub host: String,
+    pub port: u16,
+}
+
+impl fmt::Display for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.host, self.port)
+    }
+}
+
+pub trait RuntimeCompiler {
+    type Spec;
+
+    fn inspect(&self, spec: &Self::Spec) -> Result<Vec<ServiceFact>, CompileError>;
+    fn emit(&self, spec: &Self::Spec, release: &Release) -> Result<Emitted, CompileError>;
+    fn endpoint(&self, target: &Target, service: &str, port: u16) -> Endpoint;
+    fn variables(&self, spec: &Self::Spec) -> Vec<String>;
+}
+
+pub trait RouterCompiler {
+    type Spec;
+
+    fn routed_services(&self, spec: &Self::Spec) -> Result<BTreeSet<String>, CompileError>;
+    fn emit(
+        &self,
+        spec: &Self::Spec,
+        endpoints: &BTreeMap<String, Endpoint>,
+    ) -> Result<Emitted, CompileError>;
+}
+
 pub fn classify(
     target: Target,
-    facts: Vec<Facts>,
+    facts: Vec<ServiceFact>,
     routed: &BTreeSet<String>,
 ) -> Result<Release, CompileError> {
-    let known: BTreeMap<&str, &Facts> = facts.iter().map(|f| (f.name.as_str(), f)).collect();
+    let known: BTreeMap<&str, &ServiceFact> = facts.iter().map(|f| (f.name.as_str(), f)).collect();
     for name in routed {
-        let Some(facts) = known.get(name.as_str()) else {
+        let Some(fact) = known.get(name.as_str()) else {
             return Err(CompileError::UnknownService(name.clone()));
         };
-        let problem = if facts.runs_to_completion {
-            "other services wait for it to finish, so it is a job"
-        } else if facts.ports.is_empty() {
-            "it declares no port to send traffic to"
-        } else if facts.keeps_data {
-            "it has a volume, so two copies cannot run side by side"
-        } else {
-            continue;
-        };
-        return Err(CompileError::NotRoutable {
-            service: name.clone(),
-            problem,
-        });
-    }
-    if routed.is_empty() {
-        return Err(CompileError::Unsupported(
-            "an app where nothing takes traffic; the Caddyfile must import \
-             `funade/<service>.caddy` for at least one service"
-                .into(),
-        ));
+        if let Some(problem) = routing_problem(fact) {
+            return Err(CompileError::NotRoutable {
+                service: name.clone(),
+                problem,
+            });
+        }
     }
     let mut services: Vec<Service> = facts
         .iter()
-        .map(|facts| {
-            let is_routed = routed.contains(&facts.name);
+        .map(|fact| {
+            let is_routed = routed.contains(&fact.name);
             Service {
-                name: facts.name.clone(),
+                name: fact.name.clone(),
                 rollout: if is_routed {
                     Rollout::Beside
-                } else if facts.runs_to_completion {
+                } else if fact.runs_to_completion {
                     Rollout::Job
                 } else {
                     Rollout::InPlace
                 },
-                port: facts.ports.first().copied().filter(|_| is_routed),
+                port: fact.ports.first().copied().filter(|_| is_routed),
             }
         })
         .collect();
@@ -149,13 +174,20 @@ pub fn classify(
     Ok(Release { target, services })
 }
 
+fn routing_problem(fact: &ServiceFact) -> Option<String> {
+    if fact.runs_to_completion {
+        return Some("other services wait for it to finish, so it is a job".into());
+    }
+    if fact.ports.is_empty() {
+        return Some("it declares no port to send traffic to".into());
+    }
+    fact.single_copy.clone()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompileError {
     UnknownService(String),
-    NotRoutable {
-        service: String,
-        problem: &'static str,
-    },
+    NotRoutable { service: String, problem: String },
     Unsupported(String),
     Malformed(String),
 }
@@ -165,10 +197,10 @@ impl fmt::Display for CompileError {
         match self {
             CompileError::UnknownService(service) => write!(
                 f,
-                "the Caddyfile routes to `{service}`, but the Compose file has no such service"
+                "traffic is routed to `{service}`, but the app has no such service"
             ),
             CompileError::NotRoutable { service, problem } => {
-                write!(f, "the Caddyfile routes to `{service}`, but {problem}")
+                write!(f, "traffic is routed to `{service}`, but {problem}")
             }
             CompileError::Unsupported(what) => write!(f, "not supported yet: {what}"),
             CompileError::Malformed(what) => f.write_str(what),

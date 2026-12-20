@@ -1,33 +1,23 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use serde_json::Value;
+use serde::Deserialize;
 
+use super::client::{DockerClient, Hashes, InspectedContainer, parse_time};
 use super::{
-    APP_LABEL, COMPOSE_FILE, Halves, JOB_LABEL, RELEASE_LABEL, STAGE_LABEL, halves,
-    lasting_project, network, release_project,
+    APP_LABEL, COMPOSE_FILE, DockerConfig, JOB_LABEL, RELEASE_LABEL, STAGE_LABEL, lasting_project,
+    release_project,
 };
-use crate::adapters::caddy::CADDYFILE;
-use crate::compile::{Source, compile};
-use crate::host::{self, Stage, checkout, failed, io, path, run, transcript};
 use crate::model::{Health, InPlace, Instance, JobState, Jobs, Log, RunState, Sha, Time};
-use crate::ports::{PortError, Probe, Result, Runtime};
-use crate::release::{CompileError, Target};
+use crate::ports::{Builder, LogArchive, PortError, Result, Runtime};
+use crate::release::Target;
 
 const STEADY: Duration = Duration::from_secs(5);
 
-const KEPT: &str = "1000";
-
-pub struct Docker {
-    stage: Stage,
-    routed: RefCell<Vec<Container>>,
-    hashes: RefCell<BTreeMap<Sha, (Option<SystemTime>, Hashes)>>,
-}
-
-type Hashes = BTreeMap<String, String>;
+const SAVED_LINES: &str = "1000";
 
 #[derive(Clone, Debug)]
 struct Container {
@@ -44,25 +34,27 @@ struct Container {
     health: Option<String>,
 }
 
-impl Container {
-    fn read(inspected: &Value) -> Option<Container> {
-        let text = |pointer: &str| inspected.pointer(pointer).and_then(Value::as_str);
-        let label = |name: &str| text(&format!("/Config/Labels/{name}"));
-        Some(Container {
-            name: text("/Name")?.trim_start_matches('/').to_owned(),
-            image: text("/Config/Image")?.to_owned(),
-            service: label("com.docker.compose.service")?.to_owned(),
-            release: label(RELEASE_LABEL).map(Sha::new),
-            job: label(JOB_LABEL).is_some(),
-            hash: label("com.docker.compose.config-hash")?.to_owned(),
-            status: text("/State/Status")?.to_owned(),
-            restarting: inspected.pointer("/State/Restarting")?.as_bool()?,
-            exit_code: inspected.pointer("/State/ExitCode")?.as_i64()?,
-            started: text("/State/StartedAt").and_then(host::parse_time),
-            health: text("/State/Health/Status").map(str::to_owned),
-        })
+impl From<InspectedContainer> for Container {
+    fn from(inspected: InspectedContainer) -> Self {
+        let labels = inspected.config.labels;
+        let state = inspected.state;
+        Container {
+            name: inspected.name.trim_start_matches('/').to_owned(),
+            image: inspected.config.image,
+            service: labels.service,
+            release: labels.release.map(Sha::new),
+            job: labels.job.is_some(),
+            hash: labels.config_hash,
+            status: state.status,
+            restarting: state.restarting,
+            exit_code: state.exit_code,
+            started: parse_time(&state.started_at),
+            health: state.health.map(|health| health.status),
+        }
     }
+}
 
+impl Container {
     fn up(&self) -> bool {
         matches!(self.status.as_str(), "running" | "created") && !self.restarting
     }
@@ -85,6 +77,67 @@ impl Container {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Halves {
+    routed: Vec<String>,
+    in_place: Vec<String>,
+    jobs: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReleaseFile {
+    services: BTreeMap<String, ReleaseService>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReleaseService {
+    #[serde(default)]
+    labels: BTreeMap<String, String>,
+}
+
+impl ReleaseFile {
+    fn halves(self) -> Halves {
+        let mut halves = Halves::default();
+        for (name, service) in self.services {
+            let half = if service.labels.contains_key(RELEASE_LABEL) {
+                &mut halves.routed
+            } else if service.labels.contains_key(JOB_LABEL) {
+                &mut halves.jobs
+            } else {
+                &mut halves.in_place
+            };
+            half.push(name);
+        }
+        halves
+    }
+}
+
+struct Judged {
+    state: RunState,
+    health: Health,
+    started: Time,
+}
+
+fn judge<'a>(containers: impl IntoIterator<Item = &'a Container>, now: Time) -> Judged {
+    let mut judged = Judged {
+        state: RunState::Running,
+        health: Health::Passing,
+        started: Time(0),
+    };
+    for container in containers {
+        if !container.up() {
+            judged.state = RunState::Exited;
+        }
+        judged.health = match (judged.health, container.health(now)) {
+            (Health::Failing, _) | (_, Health::Failing) => Health::Failing,
+            (Health::Unknown, _) | (_, Health::Unknown) => Health::Unknown,
+            (Health::Passing, Health::Passing) => Health::Passing,
+        };
+        judged.started = judged.started.max(container.started.unwrap_or(Time(0)));
+    }
+    judged
+}
+
 fn find<'a>(among: &[&'a Container], service: &str, hashes: &Hashes) -> Option<&'a Container> {
     among
         .iter()
@@ -92,256 +145,178 @@ fn find<'a>(among: &[&'a Container], service: &str, hashes: &Hashes) -> Option<&
         .copied()
 }
 
-fn judge<'a>(containers: impl IntoIterator<Item = &'a Container>) -> (RunState, Health, Time) {
-    let now = host::now();
-    let mut state = RunState::Running;
-    let mut health = Health::Passing;
-    let mut started = Time(0);
-    for container in containers {
-        if !container.up() {
-            state = RunState::Exited;
-        }
-        health = match (health, container.health(now)) {
-            (Health::Failing, _) | (_, Health::Failing) => Health::Failing,
-            (Health::Unknown, _) | (_, Health::Unknown) => Health::Unknown,
-            (Health::Passing, Health::Passing) => Health::Passing,
-        };
-        started = started.max(container.started.unwrap_or(Time(0)));
+fn job_state(jobs: &[&Container]) -> JobState {
+    if jobs.iter().any(|job| !job.up() && job.exit_code != 0) {
+        JobState::Failed
+    } else if jobs.iter().any(|job| job.up() || job.restarting) {
+        JobState::Running
+    } else {
+        JobState::Done
     }
-    (state, health, started)
+}
+
+pub struct Docker {
+    config: DockerConfig,
+    client: DockerClient,
+    archive: Box<dyn LogArchive>,
+    hashes: RefCell<BTreeMap<Sha, (Option<SystemTime>, Hashes)>>,
 }
 
 impl Docker {
-    pub fn new(stage: Stage) -> Result<Self> {
-        io("creating the stage folder", fs::create_dir_all(&stage.root))?;
-        Ok(Docker {
-            stage,
-            routed: RefCell::default(),
+    pub fn new(config: DockerConfig, archive: Box<dyn LogArchive>) -> Self {
+        Docker {
+            client: config.client(),
+            config,
+            archive,
             hashes: RefCell::default(),
-        })
+        }
     }
 
     fn target(&self, sha: &Sha) -> Result<Target> {
-        self.stage.target(sha).map_err(refused)
+        Target::new(&self.config.app, &self.config.stage, sha.clone())
+            .map_err(|error| PortError::Failed(error.to_string()))
     }
 
-    fn compose(&self, project: &str, dir: &Path, args: &[&str]) -> Result<String> {
-        let env = self.stage.env_file().map(|file| path(&file));
-        let mut all = vec!["compose", "-p", project];
-        if let Some(env) = &env {
-            all.extend(["--env-file", env]);
-        }
-        all.extend(args);
-        run("docker", &all, dir)
+    fn release_dir(&self, sha: &Sha) -> PathBuf {
+        self.config.releases.join(sha.as_str())
     }
 
-    fn owner(&self, container: &Container) -> Option<Sha> {
-        let built = format!("{}-{}:", self.stage.app, container.service);
-        container.image.strip_prefix(&built).map(Sha::new)
+    fn workdir(&self) -> &Path {
+        self.client.workdir()
     }
 
-    fn printed(&self, container: &Container) -> Result<Vec<String>> {
-        let args = ["logs", "--tail", KEPT, &container.name];
-        let (printed, worked) = transcript("docker", &args, &self.stage.root)?;
-        if !worked {
-            return Err(failed(&format!("docker {}", args.join(" ")), &printed));
-        }
-        Ok(printed.lines().map(str::to_owned).collect())
-    }
-
-    fn keep(&self, sha: &Sha, container: &Container) {
-        let Ok(lines) = self.printed(container) else {
-            return;
-        };
-        let folder = self.stage.logs(sha);
-        let _ = fs::create_dir_all(&folder);
-        let file = folder.join(format!("{}.log", container.service));
-        let _ = fs::write(file, lines.join("\n") + "\n");
-    }
-
-    fn build_release(&self, sha: &Sha, printed: &mut String) -> Result<()> {
-        let stage = &self.stage;
-        let target = self.target(sha)?;
-        let source = stage.source(sha);
-        if !source.is_dir() {
-            checkout(&stage.repo, sha, &source)?;
-        }
-
-        let config = self.compose(
-            &lasting_project(&target),
-            &source,
-            &["config", "--no-interpolate", "--format", "json"],
-        )?;
-        let config: Value = serde_json::from_str(&config).map_err(|e| refused(not_json(e)))?;
-        let caddyfile = fs::read_to_string(source.join(CADDYFILE)).ok();
-        let source = Source {
-            compose: &config,
-            caddyfile: caddyfile.as_deref(),
-        };
-        let compiled = compile(target.clone(), &source).map_err(refused)?;
-
-        let partial = stage.releases().join(format!(".{sha}.partial"));
-        let _ = fs::remove_dir_all(&partial);
-        for file in &compiled.files {
-            let to = partial.join(&file.path);
-            let folder = to.parent().expect("a file has a folder");
-            io("writing a release", fs::create_dir_all(folder))?;
-            io("writing a release", fs::write(&to, &file.contents))?;
-        }
-
-        let project = release_project(&target);
-        let env = stage.env_file().map(|file| path(&file));
-        let mut args = vec!["compose", "-p", &project];
-        if let Some(env) = &env {
-            args.extend(["--env-file", env]);
-        }
-        args.extend(["--progress", "plain", "-f", COMPOSE_FILE, "build"]);
-        let (output, worked) = transcript("docker", &args, &partial)?;
-        printed.push_str(&output);
-        if !worked {
-            return Err(failed(&format!("docker {}", args.join(" ")), &output));
-        }
-        io(
-            "finishing a release",
-            fs::rename(&partial, stage.release(sha)),
-        )
+    fn built_by(&self, container: &Container) -> Option<Sha> {
+        let prefix = format!("{}-{}:", self.config.app, container.service);
+        container.image.strip_prefix(&prefix).map(Sha::new)
     }
 
     fn containers(&self) -> Result<Vec<Container>> {
-        let root = &self.stage.root;
-        let app = format!("label={APP_LABEL}={}", self.stage.app);
-        let stage = format!("label={STAGE_LABEL}={}", self.stage.stage);
-        let listed = run(
-            "docker",
-            &["ps", "-aq", "--filter", &app, "--filter", &stage],
-            root,
-        )?;
-        let ids: Vec<&str> = listed.split_whitespace().collect();
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut args = vec!["inspect"];
-        args.extend(ids);
-        let inspected = run("docker", &args, root).map_err(|e| match e {
-            PortError::Failed(detail) => PortError::Unavailable(detail),
-            other => other,
-        })?;
-        let inspected: Vec<Value> = serde_json::from_str(&inspected)
-            .map_err(|e| PortError::Unavailable(format!("`docker inspect` is unreadable: {e}")))?;
-        Ok(inspected.iter().filter_map(Container::read).collect())
+        let labels = [
+            (APP_LABEL, self.config.app.as_str()),
+            (STAGE_LABEL, self.config.stage.as_str()),
+        ];
+        let container_ids = self.client.container_ids(&labels)?;
+        let inspected = self.client.inspect(&container_ids)?;
+        Ok(inspected.into_iter().map(Container::from).collect())
     }
 
     fn halves(&self, sha: &Sha) -> Result<Halves> {
-        let file = self.stage.release(sha).join(COMPOSE_FILE);
-        let text = io("reading a release", fs::read_to_string(file))?;
-        let file: Value = serde_json::from_str(&text).map_err(|e| refused(not_json(e)))?;
-        halves(&file).map_err(refused)
+        let file = self.release_dir(sha).join(COMPOSE_FILE);
+        let text = fs::read_to_string(&file)
+            .map_err(|error| PortError::Unavailable(format!("reading a release: {error}")))?;
+        let parsed: ReleaseFile = serde_json::from_str(&text).map_err(|error| {
+            PortError::Failed(format!(
+                "the release {} is unreadable: {error}",
+                file.display()
+            ))
+        })?;
+        Ok(parsed.halves())
     }
 
     fn hashes(&self, sha: &Sha) -> Result<Hashes> {
-        let stamp = self
-            .stage
-            .env_file()
-            .and_then(|file| fs::metadata(file).ok()?.modified().ok());
-        if let Some((cached, hashes)) = self.hashes.borrow().get(sha)
-            && *cached == stamp
+        let env_stamp = fs::metadata(&self.config.env_file)
+            .and_then(|metadata| metadata.modified())
+            .ok();
+        if let Some((cached_stamp, hashes)) = self.hashes.borrow().get(sha)
+            && *cached_stamp == env_stamp
         {
             return Ok(hashes.clone());
         }
-        let printed = self.compose(
-            &lasting_project(&self.target(sha)?),
-            &self.stage.release(sha),
-            &["-f", COMPOSE_FILE, "config", "--hash", "*"],
-        )?;
-        let hashes: Hashes = printed
-            .lines()
-            .filter_map(|line| line.split_once(' '))
-            .map(|(service, hash)| (service.to_owned(), hash.trim().to_owned()))
-            .collect();
+        let project = lasting_project(&self.target(sha)?);
+        let hashes = self
+            .client
+            .config_hashes(&project, &self.release_dir(sha), COMPOSE_FILE)?;
         self.hashes
             .borrow_mut()
-            .insert(sha.clone(), (stamp, hashes.clone()));
+            .insert(sha.clone(), (env_stamp, hashes.clone()));
         Ok(hashes)
     }
 
-    fn prepare(&self, target: &Target, volumes: &[String]) -> Result<()> {
-        let root = &self.stage.root;
-        let ensure = |kind: &str, name: &str| match run("docker", &[kind, "inspect", name], root) {
-            Ok(_) => Ok(()),
-            Err(PortError::Failed(_)) => run("docker", &[kind, "create", name], root).map(drop),
-            Err(unavailable) => Err(unavailable),
+    fn save_logs(&self, sha: &Sha, container: &Container) -> Result<()> {
+        let lines = match self.client.logs(&container.name, SAVED_LINES) {
+            Ok(lines) => lines,
+            Err(error) => vec![format!(
+                "funade could not read these logs before removing the container: {error}"
+            )],
         };
-        ensure("network", &network(target))?;
-        volumes.iter().try_for_each(|name| ensure("volume", name))
+        let log = Log {
+            service: container.service.clone(),
+            lines,
+        };
+        self.archive.save(sha, &log)
+    }
+
+    fn save_all<'a>(&self, owned: impl Iterator<Item = (Sha, &'a Container)>) -> Result<()> {
+        let mut first_error = None;
+        for (sha, container) in owned {
+            if let Err(error) = self.save_logs(&sha, container) {
+                first_error.get_or_insert(error);
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
+    fn after_saving(saved: Result<()>, removed: Result<()>) -> Result<()> {
+        match (removed, saved) {
+            (Ok(()), saved) => saved,
+            (Err(error), Ok(())) => Err(error),
+            (Err(error), Err(not_saved)) => Err(error.combine("and logs were lost", not_saved)),
+        }
     }
 }
 
 impl Runtime for Docker {
-    fn build(&self, sha: &Sha) -> Result<()> {
-        let mut printed = String::new();
-        let result = self.build_release(sha, &mut printed);
-        if let Err(error) = &result {
-            printed.push_str(&format!("{error}\n"));
-        }
-        let file = self.stage.build_log(sha);
-        let _ = fs::create_dir_all(file.parent().expect("a build log has a folder"));
-        let _ = fs::write(file, printed);
-        result
-    }
-
-    fn built(&self) -> Result<BTreeSet<Sha>> {
-        let Ok(entries) = fs::read_dir(self.stage.releases()) else {
-            return Ok(BTreeSet::new());
-        };
-        Ok(entries
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter(|name| !name.starts_with('.'))
-            .map(Sha::new)
-            .collect())
-    }
-
     fn start(&self, sha: &Sha) -> Result<()> {
         let target = self.target(sha)?;
         let halves = self.halves(sha)?;
-        self.prepare(&target, &[])?;
+        if halves.routed.is_empty() {
+            return Ok(());
+        }
+        self.client.ensure_network(&self.config.edge_network)?;
         let mut args = vec!["-f", COMPOSE_FILE, "up", "-d", "--no-deps", "--no-build"];
         args.extend(halves.routed.iter().map(String::as_str));
-        self.compose(&release_project(&target), &self.stage.release(sha), &args)
+        self.client
+            .compose(&release_project(&target), &self.release_dir(sha), &args)
             .map(drop)
     }
 
     fn stop(&self, sha: &Sha) -> Result<()> {
         let project = release_project(&self.target(sha)?);
-        for container in self.containers()? {
-            if container.release.as_ref() == Some(sha) {
-                self.keep(sha, &container);
-            }
-        }
-        self.compose(&project, &self.stage.root, &["down"])
-            .map(drop)
+        let containers = self.containers()?;
+        let owned = containers
+            .iter()
+            .filter(|container| container.release.as_ref() == Some(sha))
+            .map(|container| (sha.clone(), container));
+        let saved = self.save_all(owned);
+        let removed = self
+            .client
+            .compose(&project, self.workdir(), &["down"])
+            .map(drop);
+        Docker::after_saving(saved, removed)
     }
 
-    fn running(&self) -> Result<BTreeMap<Sha, Instance>> {
+    fn running(&self, now: Time) -> Result<BTreeMap<Sha, Instance>> {
         let mut routed = self.containers()?;
         routed.retain(|container| container.release.is_some());
         let releases: BTreeSet<Sha> = routed.iter().filter_map(|c| c.release.clone()).collect();
-        let instances = releases
+        Ok(releases
             .into_iter()
             .map(|sha| {
-                let own = routed.iter().filter(|c| c.release.as_ref() == Some(&sha));
-                let (state, _, started) = judge(own);
-                (sha, Instance { started, state })
+                let owned = routed.iter().filter(|c| c.release.as_ref() == Some(&sha));
+                let judged = judge(owned, now);
+                let instance = Instance {
+                    started: judged.started,
+                    state: judged.state,
+                    health: judged.health,
+                };
+                (sha, instance)
             })
-            .collect();
-        *self.routed.borrow_mut() = routed;
-        Ok(instances)
+            .collect())
     }
 
     fn replace(&self, sha: &Sha, jobs: Jobs) -> Result<()> {
         let target = self.target(sha)?;
         let halves = self.halves(sha)?;
-        self.prepare(&target, &halves.volumes)?;
-
         let mut services: Vec<&str> = halves.in_place.iter().map(String::as_str).collect();
         let mut args = vec![
             "-f",
@@ -355,34 +330,34 @@ impl Runtime for Docker {
             Jobs::Run => services.extend(halves.jobs.iter().map(String::as_str)),
             Jobs::Skip => args.push("--no-deps"),
         }
-        for container in self.containers()? {
-            match self.owner(&container) {
-                Some(owner) if container.release.is_none() && owner != *sha => {
-                    self.keep(&owner, &container)
-                }
-                _ => {}
-            }
-        }
+
+        let containers = self.containers()?;
+        let replaced = containers.iter().filter_map(|container| {
+            let built_by = self.built_by(container)?;
+            (container.release.is_none() && built_by != *sha).then_some((built_by, container))
+        });
+        let saved = self.save_all(replaced);
 
         let project = lasting_project(&target);
-        if services.is_empty() {
-            return self
-                .compose(&project, &self.stage.root, &["down", "--remove-orphans"])
-                .map(drop);
-        }
-        args.extend(services);
-        self.compose(&project, &self.stage.release(sha), &args)
-            .map(drop)
+        let applied = if services.is_empty() {
+            self.client
+                .compose(&project, self.workdir(), &["down", "--remove-orphans"])
+        } else {
+            args.extend(services);
+            self.client.compose(&project, &self.release_dir(sha), &args)
+        };
+        Docker::after_saving(saved, applied.map(drop))
     }
 
-    fn in_place(&self, releases: &BTreeSet<Sha>) -> Result<InPlace> {
+    fn in_place(&self, releases: &BTreeSet<Sha>, now: Time) -> Result<InPlace> {
         let mut lasting = self.containers()?;
         lasting.retain(|container| container.release.is_none());
-        let (jobs, services): (Vec<_>, Vec<_>) = lasting.iter().partition(|c| c.job);
+        let (jobs, services): (Vec<&Container>, Vec<&Container>) =
+            lasting.iter().partition(|c| c.job);
         let mut matches = BTreeSet::new();
         let mut job_states = BTreeMap::new();
         for sha in releases {
-            if !self.stage.release(sha).is_dir() {
+            if !self.release_dir(sha).is_dir() {
                 continue;
             }
             let halves = self.halves(sha)?;
@@ -397,90 +372,69 @@ impl Runtime for Docker {
                 matches.insert(sha.clone());
             }
 
-            let own_jobs: Option<Vec<&Container>> = halves
+            let release_jobs: Option<Vec<&Container>> = halves
                 .jobs
                 .iter()
                 .map(|job| find(&jobs, job, &hashes))
                 .collect();
-            if let Some(own_jobs) = own_jobs {
-                let failed = |job: &&Container| !job.up() && job.exit_code != 0;
-                let state = if own_jobs.iter().any(failed) {
-                    JobState::Failed
-                } else if own_jobs.iter().any(|job| job.up() || job.restarting) {
-                    JobState::Running
-                } else {
-                    JobState::Done
-                };
-                job_states.insert(sha.clone(), state);
+            if let Some(release_jobs) = release_jobs {
+                job_states.insert(sha.clone(), job_state(&release_jobs));
             }
         }
 
-        let (state, health, started) = judge(services.iter().copied());
+        let judged = judge(services.iter().copied(), now);
         let latest_job = jobs.iter().filter_map(|job| job.started).max();
         Ok(InPlace {
             matches,
             jobs: job_states,
-            started: started.max(latest_job.unwrap_or(Time(0))),
-            state,
-            health,
+            started: judged.started.max(latest_job.unwrap_or(Time(0))),
+            state: judged.state,
+            health: judged.health,
         })
     }
 
     fn logs(&self, sha: &Sha) -> Result<Vec<Log>> {
-        let shared = self.in_place(&BTreeSet::from([sha.clone()]))?;
+        let now = Time(0);
+        let shared = self.in_place(&BTreeSet::from([sha.clone()]), now)?;
         let shared = shared.matches.contains(sha);
         let mut logs: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for container in self.containers()? {
-            let own = match (&container.release, self.owner(&container)) {
+            let belongs = match (&container.release, self.built_by(&container)) {
                 (Some(release), _) => release == sha,
-                (None, Some(owner)) => owner == *sha,
+                (None, Some(built_by)) => built_by == *sha,
                 (None, None) => shared,
             };
-            if own {
-                logs.insert(container.service.clone(), self.printed(&container)?);
+            if belongs {
+                let lines = self.client.logs(&container.name, SAVED_LINES)?;
+                logs.insert(container.service.clone(), lines);
             }
         }
-        let kept = fs::read_dir(self.stage.logs(sha)).ok();
-        for file in kept.into_iter().flatten().filter_map(|entry| entry.ok()) {
-            let file = file.path();
-            let service = file.file_stem().and_then(|name| name.to_str());
-            let Some(service) = service.filter(|service| !logs.contains_key(*service)) else {
-                continue;
-            };
-            let text = io("reading kept logs", fs::read_to_string(&file))?;
-            logs.insert(
-                service.to_owned(),
-                text.lines().map(str::to_owned).collect(),
-            );
+        for saved in self.archive.saved(sha)? {
+            logs.entry(saved.service).or_insert(saved.lines);
         }
         Ok(logs
             .into_iter()
             .map(|(service, lines)| Log { service, lines })
             .collect())
     }
-
-    fn build_log(&self, sha: &Sha) -> Result<Vec<String>> {
-        let printed = fs::read_to_string(self.stage.build_log(sha)).unwrap_or_default();
-        Ok(printed.lines().map(str::to_owned).collect())
-    }
 }
 
-impl Probe for Docker {
-    fn health(&self, sha: &Sha) -> Health {
-        let routed = self.routed.borrow();
-        let own = routed.iter().filter(|c| c.release.as_ref() == Some(sha));
-        let mut own = own.peekable();
-        if own.peek().is_none() {
-            return Health::Unknown;
+pub struct ImageBuilder {
+    client: DockerClient,
+}
+
+impl ImageBuilder {
+    pub fn new(config: &DockerConfig) -> Self {
+        ImageBuilder {
+            client: config.client(),
         }
-        judge(own).1
     }
 }
 
-fn refused(error: CompileError) -> PortError {
-    PortError::Failed(error.to_string())
-}
-
-fn not_json(error: serde_json::Error) -> CompileError {
-    CompileError::Malformed(format!("Compose did not print valid JSON: {error}"))
+impl Builder for ImageBuilder {
+    fn build(&self, target: &Target, folder: &Path, transcript: &mut String) -> Result<()> {
+        let args = ["--progress", "plain", "-f", COMPOSE_FILE, "build"];
+        self.client
+            .compose_transcript(&release_project(target), folder, &args, transcript)
+    }
 }

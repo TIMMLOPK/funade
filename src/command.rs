@@ -143,8 +143,8 @@ pub fn logs(
     let live = ports.router.routed()?;
     let sha = match release {
         Some(asked) => {
-            let mut known = ports.runtime.built()?;
-            known.extend(ports.runtime.running()?.into_keys());
+            let mut known = ports.releases.built()?;
+            known.extend(ports.runtime.running(ports.clock.now())?.into_keys());
             known.extend(ports.ledger.verdicts()?.into_keys());
             find(asked, known.iter()).map_err(|problem| Failure {
                 live: live.clone(),
@@ -155,15 +155,15 @@ pub fn logs(
             Failure::refused("nothing takes traffic yet; name a release with --release")
         })?,
     };
-    let printed = if build {
-        let lines = ports.runtime.build_log(&sha)?;
+    let logs = if build {
+        let lines = ports.releases.build_log(&sha)?;
         let service = "build".to_owned();
         Vec::from_iter((!lines.is_empty()).then_some(Log { service, lines }))
     } else {
         ports.runtime.logs(&sha)?
     };
     let service = service.filter(|_| !build);
-    contract::logs(&sha, printed, service, errors).map_err(|failure| Failure { live, ..failure })
+    contract::logs(&sha, logs, service, errors).map_err(|failure| Failure { live, ..failure })
 }
 
 fn find<'a>(asked: &str, known: impl Iterator<Item = &'a Sha>) -> Result<Sha, String> {

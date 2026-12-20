@@ -1,18 +1,23 @@
+pub mod fs;
+pub mod process;
+
 use std::collections::BTreeMap;
-use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::adapters::caddy::Caddy;
-use crate::adapters::docker::Docker;
+use crate::adapters::caddy::{
+    self, Caddy, CaddyCompiler, CaddyConfig, CaddyTransport, CaddyValidator,
+};
+use crate::adapters::docker::{self, Docker, DockerCompiler, DockerConfig, ImageBuilder};
+use crate::compile::{Compiled, compile};
 use crate::model::{Sha, Time, Verdict};
 use crate::ports::{Clock, Ledger, PortError, Ports, Result};
 use crate::release::{CompileError, Target};
+use crate::store::{Checkout, Compiler, Layout, ReleaseStore, SavedLogs};
+
+pub const EDGE_NETWORK: &str = "funade-edge";
 
 #[derive(Clone, Debug)]
 pub struct Stage {
@@ -30,6 +35,12 @@ pub struct Stage {
 pub struct Proxy {
     pub dir: PathBuf,
     pub container: String,
+    #[serde(default = "edge_network")]
+    pub network: String,
+}
+
+fn edge_network() -> String {
+    EDGE_NETWORK.into()
 }
 
 impl Stage {
@@ -37,85 +48,101 @@ impl Stage {
         Target::new(&self.app, &self.stage, sha.clone())
     }
 
-    pub fn releases(&self) -> PathBuf {
-        self.root.join("releases")
+    pub fn layout(&self) -> Layout {
+        Layout::new(&self.root)
     }
 
-    pub fn release(&self, sha: &Sha) -> PathBuf {
-        self.releases().join(sha.as_str())
+    pub fn env_file(&self) -> PathBuf {
+        self.root.join("env")
     }
 
-    pub fn source(&self, sha: &Sha) -> PathBuf {
-        self.root.join("src").join(sha.as_str())
+    fn docker(&self) -> DockerConfig {
+        DockerConfig {
+            app: self.app.clone(),
+            stage: self.stage.clone(),
+            workdir: self.root.clone(),
+            releases: self.layout().releases(),
+            env_file: self.env_file(),
+            edge_network: self.proxy.network.clone(),
+        }
     }
 
-    pub fn build_log(&self, sha: &Sha) -> PathBuf {
-        self.root.join("builds").join(format!("{sha}.log"))
-    }
-
-    pub fn logs(&self, sha: &Sha) -> PathBuf {
-        self.root.join("logs").join(sha.as_str())
-    }
-
-    pub fn env_file(&self) -> Option<PathBuf> {
-        Some(self.root.join("env")).filter(|path| path.is_file())
+    fn caddy(&self) -> CaddyConfig {
+        CaddyConfig {
+            site: format!("{}-{}", self.app, self.stage),
+            proxy_dir: self.proxy.dir.clone(),
+            releases: self.layout().releases(),
+            transport: CaddyTransport::Container {
+                name: self.proxy.container.clone(),
+                edge_network: self.proxy.network.clone(),
+            },
+        }
     }
 }
 
 pub fn ports(stage: Stage) -> Result<Ports> {
-    let docker = Rc::new(Docker::new(stage.clone())?);
+    io(
+        "creating the stage folder",
+        std::fs::create_dir_all(&stage.root),
+    )?;
+    let layout = stage.layout();
+    let (docker, caddy) = (stage.docker(), stage.caddy());
+    let releases = ReleaseStore::new(
+        &stage.app,
+        &stage.stage,
+        layout.clone(),
+        Box::new(Git {
+            repo: stage.repo.clone(),
+        }),
+        Box::new(StageCompiler {
+            docker: docker.clone(),
+            edge_network: stage.proxy.network.clone(),
+        }),
+        vec![
+            Box::new(ImageBuilder::new(&docker)),
+            Box::new(CaddyValidator::new(caddy.clone())),
+        ],
+    );
     Ok(Ports {
-        runtime: Box::new(docker.clone()),
-        probe: Box::new(docker),
-        router: Box::new(Caddy::new(stage.clone())),
+        releases: Box::new(releases),
+        runtime: Box::new(Docker::new(docker, Box::new(SavedLogs::new(layout)))),
+        router: Box::new(Caddy::new(caddy)),
         ledger: Box::new(Verdicts::new(&stage)),
         clock: Box::new(SystemClock),
     })
 }
 
+struct StageCompiler {
+    docker: DockerConfig,
+    edge_network: String,
+}
+
+impl Compiler for StageCompiler {
+    fn compile(&self, target: Target, source: &Path) -> Result<Compiled> {
+        let compose = docker::load_spec(&self.docker, &target, source)?;
+        let caddyfile = caddy::read_caddyfile(source)?;
+        let runtime = DockerCompiler::new(&self.edge_network);
+        compile(target, &runtime, &compose, &CaddyCompiler, &caddyfile)
+            .map_err(|error| PortError::Failed(error.to_string()))
+    }
+}
+
+struct Git {
+    repo: PathBuf,
+}
+
+impl Checkout for Git {
+    fn checkout(&self, sha: &Sha, into: &Path) -> Result<()> {
+        checkout(&self.repo, sha, into)
+    }
+}
+
 pub fn run(program: &str, args: &[&str], dir: &Path) -> Result<String> {
-    let line = || format!("{program} {}", args.join(" "));
-    let output = Command::new(program)
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .map_err(|e| PortError::Unavailable(format!("`{}` could not run: {e}", line())))?;
-    if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+    let output = process::output(program, args, dir)?;
+    if output.exit_ok {
+        return Ok(output.stdout);
     }
-    Err(failed(&line(), &String::from_utf8_lossy(&output.stderr)))
-}
-
-pub fn transcript(program: &str, args: &[&str], dir: &Path) -> Result<(String, bool)> {
-    let could_not = |e: std::io::Error| {
-        PortError::Unavailable(format!("`{program} {}` could not run: {e}", args.join(" ")))
-    };
-    let (mut reader, writer) = std::io::pipe().map_err(could_not)?;
-    let mut child = {
-        let mut command = Command::new(program);
-        command.args(args).current_dir(dir).stdin(Stdio::null());
-        command.stdout(writer.try_clone().map_err(could_not)?);
-        command.stderr(writer);
-        command.spawn().map_err(could_not)?
-    };
-    let mut printed = Vec::new();
-    reader.read_to_end(&mut printed).map_err(could_not)?;
-    let status = child.wait().map_err(could_not)?;
-    Ok((
-        String::from_utf8_lossy(&printed).into_owned(),
-        status.success(),
-    ))
-}
-
-pub fn failed(line: &str, printed: &str) -> PortError {
-    let tail: Vec<&str> = printed.lines().rev().take(12).collect();
-    let tail: Vec<&str> = tail.into_iter().rev().collect();
-    let detail = format!("`{line}` failed:\n{}", tail.join("\n"));
-    if printed.contains("Cannot connect to the Docker daemon") {
-        PortError::Unavailable(detail)
-    } else {
-        PortError::Failed(detail)
-    }
+    Err(PortError::Failed(output.detail()))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,11 +178,14 @@ pub fn fetch(stage: &Stage) -> Result<()> {
         })
 }
 
-pub fn lock(stage: &Stage) -> Result<fs::File> {
-    io("creating the stage folder", fs::create_dir_all(&stage.root))?;
+pub fn lock(stage: &Stage) -> Result<std::fs::File> {
+    io(
+        "creating the stage folder",
+        std::fs::create_dir_all(&stage.root),
+    )?;
     let file = io(
         "opening the stage lock",
-        fs::File::create(stage.root.join("lock")),
+        std::fs::File::create(stage.root.join("lock")),
     )?;
     io("waiting for the stage lock", file.lock())?;
     Ok(file)
@@ -183,7 +213,7 @@ pub fn want(stage: &Stage) -> Result<Want> {
         })
     })?;
     let head = Sha::new(head.trim());
-    let pin = fs::read_to_string(pin_file(stage)).ok();
+    let pin = std::fs::read_to_string(pin_file(stage)).ok();
     let pin = pin.and_then(|text| serde_json::from_str::<Pin>(&text).ok());
     Ok(match pin {
         Some(pin) if pin.head == head && pin.sha != head => Want {
@@ -205,10 +235,7 @@ pub fn pin(stage: &Stage, sha: &Sha, head: &Sha) -> Result<()> {
         head: head.clone(),
     };
     let text = serde_json::to_string(&pin).expect("a pin serialises");
-    io("creating the stage folder", fs::create_dir_all(&stage.root))?;
-    let partial = stage.root.join(".pin");
-    io("writing the pin", fs::write(&partial, text))?;
-    io("writing the pin", fs::rename(&partial, pin_file(stage)))
+    io("writing the pin", fs::write_atomic(&pin_file(stage), text))
 }
 
 pub fn io<T>(what: &str, result: std::io::Result<T>) -> Result<T> {
@@ -217,11 +244,20 @@ pub fn io<T>(what: &str, result: std::io::Result<T>) -> Result<T> {
 
 pub fn checkout(repo: &Path, sha: &Sha, into: &Path) -> Result<()> {
     let parent = into.parent().expect("a checkout has a parent folder");
-    io("creating the checkout folder", fs::create_dir_all(parent))?;
+    io(
+        "creating the checkout folder",
+        std::fs::create_dir_all(parent),
+    )?;
     let partial = parent.join(format!(".{sha}.partial"));
     let archive = parent.join(format!(".{sha}.tar"));
-    let _ = fs::remove_dir_all(&partial);
-    io("creating the checkout folder", fs::create_dir_all(&partial))?;
+    io(
+        "clearing an unfinished checkout",
+        fs::remove_dir_if_present(&partial),
+    )?;
+    io(
+        "creating the checkout folder",
+        std::fs::create_dir_all(&partial),
+    )?;
 
     let (archive_path, partial_path) = (path(&archive), path(&partial));
     let unpacked = run(
@@ -230,9 +266,13 @@ pub fn checkout(repo: &Path, sha: &Sha, into: &Path) -> Result<()> {
         repo,
     )
     .and_then(|_| run("tar", &["-xf", &archive_path, "-C", &partial_path], parent));
-    let _ = fs::remove_file(&archive);
+    let cleaned = io(
+        "removing the checkout archive",
+        fs::remove_file_if_present(&archive),
+    );
     unpacked?;
-    io("finishing the checkout", fs::rename(&partial, into))
+    cleaned?;
+    io("finishing the checkout", std::fs::rename(&partial, into))
 }
 
 pub fn path(path: &Path) -> String {
@@ -242,25 +282,6 @@ pub fn path(path: &Path) -> String {
 pub fn now() -> Time {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     Time(since.map(|d| d.as_secs()).unwrap_or(0))
-}
-
-pub fn parse_time(stamp: &str) -> Option<Time> {
-    let number = |range: std::ops::Range<usize>| stamp.get(range)?.parse::<i64>().ok();
-    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
-    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
-    if year < 1970 || !stamp.ends_with('Z') {
-        return None;
-    }
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let year_of_era = y.rem_euclid(400);
-    let shifted_month = (month + 9) % 12;
-    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    let days = era * 146_097 + day_of_era - 719_468;
-    u64::try_from(days * 86_400 + hour * 3_600 + minute * 60 + second)
-        .ok()
-        .map(Time)
 }
 
 pub struct SystemClock;
@@ -293,7 +314,7 @@ impl Verdicts {
     }
 
     fn records(&self) -> Result<Vec<(Sha, Record)>> {
-        let Ok(entries) = fs::read_dir(&self.dir) else {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return Ok(Vec::new());
         };
         let mut records = Vec::new();
@@ -305,7 +326,7 @@ impl Verdicts {
             if name.starts_with('.') {
                 continue;
             }
-            let text = io("reading a verdict", fs::read_to_string(&file))?;
+            let text = io("reading a verdict", std::fs::read_to_string(&file))?;
             let record: Record = serde_json::from_str(&text).map_err(|e| {
                 PortError::Unavailable(format!("the verdict {} is unreadable: {e}", file.display()))
             })?;
@@ -328,37 +349,11 @@ impl Ledger for Verdicts {
     }
 
     fn record(&self, sha: &Sha, verdict: Verdict) -> Result<()> {
-        io(
-            "creating the verdicts folder",
-            fs::create_dir_all(&self.dir),
-        )?;
         let record = Record { verdict, at: now() };
         let text = serde_json::to_string(&record).expect("a verdict serialises");
-        let partial = self.dir.join(format!(".{sha}"));
-        io("writing a verdict", fs::write(&partial, text))?;
         io(
             "writing a verdict",
-            fs::rename(&partial, self.dir.join(sha.as_str())),
+            fs::write_atomic(&self.dir.join(sha.as_str()), text),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn docker_timestamps_parse_to_epoch_seconds() {
-        assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(Time(0)));
-        assert_eq!(
-            parse_time("2026-11-15T09:13:11.069823011Z"),
-            Some(Time(1_794_733_991))
-        );
-        assert_eq!(
-            parse_time("2024-02-29T12:00:00Z"),
-            Some(Time(1_709_208_000))
-        );
-        assert_eq!(parse_time("0001-01-01T00:00:00Z"), None);
-        assert_eq!(parse_time("soon"), None);
     }
 }

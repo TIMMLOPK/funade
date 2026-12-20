@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Health, InPlace, Instance, JobState, Jobs, Log, RunState, Sha, Time, Verdict};
-use crate::ports::{Clock, Ledger, PortError, Ports, Probe, Result, Router, Runtime};
+use crate::ports::{Clock, Ledger, PortError, Ports, Releases, Result, Router, Runtime};
 
 pub const BOOT: Duration = Duration::from_secs(5);
 
@@ -24,6 +24,7 @@ pub enum Behaviour {
     WorkerCrashes,
     WorkerHangs,
     JobFails,
+    RouteFails,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +49,10 @@ pub struct World {
     pub same_in_place: BTreeSet<Sha>,
     pub in_place_down: bool,
     pub jobs_run: Vec<Sha>,
+    #[serde(default)]
+    pub in_place_only: BTreeSet<Sha>,
+    #[serde(default)]
+    pub router_down: bool,
 }
 
 impl World {
@@ -58,16 +63,27 @@ impl World {
             .unwrap_or(Behaviour::Healthy)
     }
 
-    fn age(&self, instance: &Instance) -> Duration {
-        Duration::from_secs(self.now.0.saturating_sub(instance.started.0))
-    }
-
-    fn state(&self, sha: &Sha, instance: &Instance) -> RunState {
-        let exits = self.behaviour(sha) == Behaviour::Exits && self.age(instance) >= BOOT;
+    fn state(&self, sha: &Sha, instance: &Instance, now: Time) -> RunState {
+        let exits = self.behaviour(sha) == Behaviour::Exits && age(instance, now) >= BOOT;
         if exits {
             RunState::Exited
         } else {
             instance.state
+        }
+    }
+
+    fn health(&self, sha: &Sha, instance: &Instance, now: Time) -> Health {
+        if self.state(sha, instance, now) == RunState::Exited {
+            return Health::Failing;
+        }
+        let age = age(instance, now);
+        if age < BOOT {
+            return Health::Unknown;
+        }
+        match self.behaviour(sha) {
+            Behaviour::NeverHealthy => Health::Failing,
+            Behaviour::BreaksAfter(limit) if age >= limit => Health::Failing,
+            _ => Health::Passing,
         }
     }
 
@@ -113,6 +129,8 @@ impl Sim {
             same_in_place: BTreeSet::new(),
             in_place_down: false,
             jobs_run: Vec::new(),
+            in_place_only: BTreeSet::new(),
+            router_down: false,
         })))
     }
 
@@ -130,9 +148,9 @@ impl Sim {
 
     pub fn ports(&self) -> Ports {
         Ports {
+            releases: Box::new(self.clone()),
             runtime: Box::new(self.clone()),
             router: Box::new(self.clone()),
-            probe: Box::new(self.clone()),
             ledger: Box::new(self.clone()),
             clock: Box::new(self.clone()),
         }
@@ -145,7 +163,7 @@ impl Default for Sim {
     }
 }
 
-impl Runtime for Sim {
+impl Releases for Sim {
     fn build(&self, sha: &Sha) -> Result<()> {
         let mut world = self.world();
         world.up()?;
@@ -164,9 +182,27 @@ impl Runtime for Sim {
         Ok(world.built.clone())
     }
 
+    fn build_log(&self, sha: &Sha) -> Result<Vec<String>> {
+        let world = self.world();
+        world.up()?;
+        let build_lines = world.logs.get(sha).and_then(|services| services.get(BUILD));
+        Ok(build_lines.cloned().unwrap_or_default())
+    }
+
+    fn in_place_only(&self, shas: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>> {
+        let world = self.world();
+        world.up()?;
+        Ok(shas.intersection(&world.in_place_only).cloned().collect())
+    }
+}
+
+impl Runtime for Sim {
     fn start(&self, sha: &Sha) -> Result<()> {
         let mut world = self.world();
         world.up()?;
+        if world.in_place_only.contains(sha) {
+            return Ok(());
+        }
         if world.behaviour(sha) == Behaviour::StartFails {
             return Err(PortError::Failed(
                 "the container could not be created".into(),
@@ -175,13 +211,14 @@ impl Runtime for Sim {
         let instance = Instance {
             started: world.now,
             state: RunState::Running,
+            health: Health::Unknown,
         };
-        let printed: &[&str] = match world.behaviour(sha) {
+        let lines: &[&str] = match world.behaviour(sha) {
             Behaviour::Exits => &["starting", "fatal: the port is already in use"],
             Behaviour::NeverHealthy => &["starting", "error: GET /healthz answered 500"],
             _ => &["starting", "listening on :3000"],
         };
-        world.print(sha, "web", printed);
+        world.print(sha, "web", lines);
         world.instances.insert(sha.clone(), instance);
         Ok(())
     }
@@ -193,15 +230,19 @@ impl Runtime for Sim {
         Ok(())
     }
 
-    fn running(&self) -> Result<BTreeMap<Sha, Instance>> {
+    fn running(&self, now: Time) -> Result<BTreeMap<Sha, Instance>> {
         let world = self.world();
         world.up()?;
         Ok(world
             .instances
             .iter()
             .map(|(sha, instance)| {
-                let state = world.state(sha, instance);
-                (sha.clone(), Instance { state, ..*instance })
+                let observed = Instance {
+                    started: instance.started,
+                    state: world.state(sha, instance, now),
+                    health: world.health(sha, instance, now),
+                };
+                (sha.clone(), observed)
             })
             .collect())
     }
@@ -211,17 +252,17 @@ impl Runtime for Sim {
         world.up()?;
         if jobs == Jobs::Run {
             world.jobs_run.push(sha.clone());
-            let printed: &[&str] = match world.behaviour(sha) {
+            let lines: &[&str] = match world.behaviour(sha) {
                 Behaviour::JobFails => &["error: the column `email` already exists"],
                 _ => &["migrated"],
             };
-            world.print(sha, "migrate", printed);
+            world.print(sha, "migrate", lines);
         }
-        let printed: &[&str] = match world.behaviour(sha) {
+        let lines: &[&str] = match world.behaviour(sha) {
             Behaviour::WorkerCrashes => &["starting", "panic: QUEUE_URL is not set"],
             _ => &["starting", "waiting for work"],
         };
-        world.print(sha, "worker", printed);
+        world.print(sha, "worker", lines);
         world.in_place = Some(Applied {
             by: sha.clone(),
             started: world.now,
@@ -229,13 +270,13 @@ impl Runtime for Sim {
         Ok(())
     }
 
-    fn in_place(&self, releases: &BTreeSet<Sha>) -> Result<InPlace> {
+    fn in_place(&self, releases: &BTreeSet<Sha>, now: Time) -> Result<InPlace> {
         let world = self.world();
         world.up()?;
         let Some(applied) = &world.in_place else {
             return Ok(InPlace::default());
         };
-        let age = Duration::from_secs(world.now.0.saturating_sub(applied.started.0));
+        let age = Duration::from_secs(now.0.saturating_sub(applied.started.0));
         let behaviour = world.behaviour(&applied.by);
         let crashed = behaviour == Behaviour::WorkerCrashes && age >= BOOT;
         let health = if crashed || world.in_place_down {
@@ -288,44 +329,23 @@ impl Runtime for Sim {
             })
             .collect())
     }
-
-    fn build_log(&self, sha: &Sha) -> Result<Vec<String>> {
-        let world = self.world();
-        world.up()?;
-        let printed = world.logs.get(sha).and_then(|services| services.get(BUILD));
-        Ok(printed.cloned().unwrap_or_default())
-    }
 }
 
 impl Router for Sim {
     fn route(&self, to: &Sha) -> Result<()> {
-        self.world().routed = Some(to.clone());
+        let mut world = self.world();
+        if world.router_down {
+            return Err(PortError::Unavailable("the proxy is down".into()));
+        }
+        if world.behaviour(to) == Behaviour::RouteFails {
+            return Err(PortError::Failed("the proxy refused the new config".into()));
+        }
+        world.routed = Some(to.clone());
         Ok(())
     }
 
     fn routed(&self) -> Result<Option<Sha>> {
         Ok(self.world().routed.clone())
-    }
-}
-
-impl Probe for Sim {
-    fn health(&self, sha: &Sha) -> Health {
-        let world = self.world();
-        let Some(instance) = world.instances.get(sha) else {
-            return Health::Unknown;
-        };
-        if world.state(sha, instance) == RunState::Exited {
-            return Health::Failing;
-        }
-        let age = world.age(instance);
-        if age < BOOT {
-            return Health::Unknown;
-        }
-        match world.behaviour(sha) {
-            Behaviour::NeverHealthy => Health::Failing,
-            Behaviour::BreaksAfter(limit) if age >= limit => Health::Failing,
-            _ => Health::Passing,
-        }
     }
 }
 
@@ -356,4 +376,8 @@ impl Clock for Sim {
         let mut world = self.world();
         world.now = world.now.plus(d);
     }
+}
+
+fn age(instance: &Instance, now: Time) -> Duration {
+    Duration::from_secs(now.0.saturating_sub(instance.started.0))
 }

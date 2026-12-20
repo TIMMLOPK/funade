@@ -1,0 +1,21 @@
+services:
+  web:
+    image: busybox:1.36
+    command: ["httpd", "-f", "-p", "3000"]
+    expose: ["3000"]
+    read_only: true
+    cap_drop: [ALL]
+  db:
+    image: busybox:1.36
+    command: ["sh", "-c", "while true; do sleep 30; done"]
+    volumes:
+      - data:/data
+volumes:
+  data:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=8m
+    labels:
+      backup: nightly

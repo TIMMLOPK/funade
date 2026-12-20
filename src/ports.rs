@@ -1,14 +1,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::rc::Rc;
+use std::path::Path;
 use std::time::Duration;
 
-use crate::model::{Health, InPlace, Instance, Jobs, Log, Sha, Time, Verdict};
+use crate::model::{InPlace, Instance, Jobs, Log, Sha, Time, Verdict};
+use crate::release::Target;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PortError {
     Failed(String),
     Unavailable(String),
+}
+
+impl PortError {
+    pub fn combine(self, context: &str, second: PortError) -> PortError {
+        let detail = format!("{self}; {context}: {second}");
+        match self {
+            PortError::Failed(_) => PortError::Failed(detail),
+            PortError::Unavailable(_) => PortError::Unavailable(detail),
+        }
+    }
 }
 
 impl fmt::Display for PortError {
@@ -24,52 +35,20 @@ impl std::error::Error for PortError {}
 
 pub type Result<T> = std::result::Result<T, PortError>;
 
-pub trait Runtime {
+pub trait Releases {
     fn build(&self, sha: &Sha) -> Result<()>;
     fn built(&self) -> Result<BTreeSet<Sha>>;
+    fn build_log(&self, sha: &Sha) -> Result<Vec<String>>;
+    fn in_place_only(&self, shas: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>>;
+}
+
+pub trait Runtime {
     fn start(&self, sha: &Sha) -> Result<()>;
     fn stop(&self, sha: &Sha) -> Result<()>;
-    fn running(&self) -> Result<BTreeMap<Sha, Instance>>;
+    fn running(&self, now: Time) -> Result<BTreeMap<Sha, Instance>>;
     fn replace(&self, sha: &Sha, jobs: Jobs) -> Result<()>;
-    fn in_place(&self, releases: &BTreeSet<Sha>) -> Result<InPlace>;
+    fn in_place(&self, releases: &BTreeSet<Sha>, now: Time) -> Result<InPlace>;
     fn logs(&self, sha: &Sha) -> Result<Vec<Log>>;
-    fn build_log(&self, sha: &Sha) -> Result<Vec<String>>;
-}
-
-impl<T: Runtime + ?Sized> Runtime for Rc<T> {
-    fn build(&self, sha: &Sha) -> Result<()> {
-        (**self).build(sha)
-    }
-    fn built(&self) -> Result<BTreeSet<Sha>> {
-        (**self).built()
-    }
-    fn start(&self, sha: &Sha) -> Result<()> {
-        (**self).start(sha)
-    }
-    fn stop(&self, sha: &Sha) -> Result<()> {
-        (**self).stop(sha)
-    }
-    fn running(&self) -> Result<BTreeMap<Sha, Instance>> {
-        (**self).running()
-    }
-    fn replace(&self, sha: &Sha, jobs: Jobs) -> Result<()> {
-        (**self).replace(sha, jobs)
-    }
-    fn in_place(&self, releases: &BTreeSet<Sha>) -> Result<InPlace> {
-        (**self).in_place(releases)
-    }
-    fn logs(&self, sha: &Sha) -> Result<Vec<Log>> {
-        (**self).logs(sha)
-    }
-    fn build_log(&self, sha: &Sha) -> Result<Vec<String>> {
-        (**self).build_log(sha)
-    }
-}
-
-impl<T: Probe + ?Sized> Probe for Rc<T> {
-    fn health(&self, sha: &Sha) -> Health {
-        (**self).health(sha)
-    }
 }
 
 pub trait Router {
@@ -77,8 +56,13 @@ pub trait Router {
     fn routed(&self) -> Result<Option<Sha>>;
 }
 
-pub trait Probe {
-    fn health(&self, sha: &Sha) -> Health;
+pub trait Builder {
+    fn build(&self, target: &Target, folder: &Path, transcript: &mut String) -> Result<()>;
+}
+
+pub trait LogArchive {
+    fn save(&self, sha: &Sha, log: &Log) -> Result<()>;
+    fn saved(&self, sha: &Sha) -> Result<Vec<Log>>;
 }
 
 pub trait Ledger {
@@ -93,9 +77,9 @@ pub trait Clock {
 }
 
 pub struct Ports {
+    pub releases: Box<dyn Releases>,
     pub runtime: Box<dyn Runtime>,
     pub router: Box<dyn Router>,
-    pub probe: Box<dyn Probe>,
     pub ledger: Box<dyn Ledger>,
     pub clock: Box<dyn Clock>,
 }

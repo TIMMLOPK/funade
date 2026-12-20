@@ -3,7 +3,7 @@
 Funade wrote the files in this folder and is not needed to run them.
 Run these commands from this folder.
 
-The Compose file reads these variables from the environment:
+These files read these variables from the environment:
 
     API_KEY
     HEALTHY
@@ -11,8 +11,7 @@ The Compose file reads these variables from the environment:
 
 Start it:
 
-    docker network create funade-shop-prod
-    docker volume create shop-prod_cache-data
+    docker network create funade-edge
     docker compose -p shop-prod -f compose.json up -d cache worker
     docker compose -p shop-prod-3f9a1c0d2b4e -f compose.json up -d --no-deps web
 

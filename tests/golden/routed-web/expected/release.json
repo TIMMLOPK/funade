@@ -1,0 +1,19 @@
+{
+  "services": [
+    {
+      "name": "cache",
+      "rollout": "in_place",
+      "port": null
+    },
+    {
+      "name": "web",
+      "rollout": "beside",
+      "port": 3000
+    },
+    {
+      "name": "worker",
+      "rollout": "in_place",
+      "port": null
+    }
+  ]
+}

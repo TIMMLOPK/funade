@@ -46,6 +46,7 @@ impl Setup {
             proxy: Proxy {
                 dir: PROXY_DIR.into(),
                 container: PROXY_CONTAINER.into(),
+                network: crate::host::EDGE_NETWORK.into(),
             },
             binary: BINARY.into(),
             unit: UNIT.into(),

@@ -166,6 +166,7 @@ impl Scenario {
             proxy: Proxy {
                 dir: dir.join("proxy"),
                 container: "none".into(),
+                network: crate::host::EDGE_NETWORK.into(),
             },
         }
     }

@@ -3,7 +3,7 @@ mod common;
 use std::time::Duration;
 
 use common::{POLICY, engine, sha};
-use funade::model::{Action, Instance, Jobs, Reason, RunState, Seen, Sha, Time, Verdict};
+use funade::model::{Action, Health, Instance, Jobs, Reason, RunState, Seen, Sha, Time, Verdict};
 use funade::ports::Clock;
 use funade::reconcile::next;
 use funade::sim::{Applied, Behaviour, Sim};
@@ -66,15 +66,23 @@ fn any_server(rng: &mut Rng) -> Sim {
             } else {
                 RunState::Running
             };
-            world
-                .instances
-                .insert(sha.clone(), Instance { started, state });
+            world.instances.insert(
+                sha.clone(),
+                Instance {
+                    started,
+                    state,
+                    health: Health::Unknown,
+                },
+            );
         }
         if rng.chance(40) {
             world.verdicts.insert(sha.clone(), any_verdict(rng));
         }
         if rng.chance(20) {
             world.routed = Some(sha.clone());
+        }
+        if rng.chance(25) && !world.instances.contains_key(&sha) {
+            world.in_place_only.insert(sha.clone());
         }
         if rng.chance(40) {
             world.same_in_place.insert(sha);

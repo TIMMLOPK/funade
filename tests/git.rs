@@ -47,6 +47,7 @@ fn stage(dir: &Path, repo: PathBuf, remote: Option<&str>) -> Stage {
         proxy: Proxy {
             dir: dir.join("proxy"),
             container: "unused".into(),
+            network: funade::host::EDGE_NETWORK.into(),
         },
     }
 }

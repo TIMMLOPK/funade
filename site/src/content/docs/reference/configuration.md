@@ -22,6 +22,7 @@ Funade reads one JSON file, from the path in `FUNADE_CONFIG` or from `/etc/funad
 | `remote` | no | The git remote of `repo` to fetch each stage's branch from. Without it, commits arrive by `git push` to `repo`. |
 | `proxy.dir` | yes | The folder where Funade writes Caddy routes. |
 | `proxy.container` | yes | The Caddy container that serves traffic. |
+| `proxy.network` | no | The Docker network Caddy shares with the services that take traffic. Defaults to `funade-edge`. |
 | `stages` | yes | Each stage's name and the `branch` whose head it deploys. |
 | `root` | no | Where releases, verdicts and logs are kept, in a folder per stage. Defaults to `/var/lib/funade`. |
 | `policy` | no | The timers, in seconds. |

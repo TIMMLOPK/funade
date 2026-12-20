@@ -1,0 +1,10 @@
+services:
+  game:
+    image: busybox:1.36
+    command: ["sh", "-c", "while true; do nc -l -p 9000; done"]
+    ports:
+      - "127.0.0.1:19000:9000"
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 1s
+    stop_grace_period: 1s

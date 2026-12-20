@@ -40,26 +40,32 @@ impl Engine {
     }
 
     pub fn observe(&self, want: &Sha) -> Result<Seen> {
-        let instances = self.ports.runtime.running()?;
-        let health = instances
-            .keys()
-            .map(|sha| (sha.clone(), self.ports.probe.health(sha)))
-            .collect();
-        let routed = self.ports.router.routed()?;
+        let Ports {
+            releases,
+            runtime,
+            router,
+            ledger,
+            clock,
+        } = &self.ports;
+        let now = clock.now();
+        let instances = runtime.running(now)?;
+        let routed = router.routed()?;
         let relevant: BTreeSet<Sha> = instances
             .keys()
             .chain(&routed)
             .chain([want])
             .cloned()
             .collect();
-        Ok(Seen {
-            built: self.ports.runtime.built()?,
-            in_place: self.ports.runtime.in_place(&relevant)?,
+        let mut seen = Seen {
+            built: releases.built()?,
+            in_place: runtime.in_place(&relevant, now)?,
             instances,
-            health,
-            routed,
-            verdicts: self.ports.ledger.verdicts()?,
-        })
+            routed: routed.clone(),
+            verdicts: ledger.verdicts()?,
+        };
+        let candidates: BTreeSet<Sha> = routed.into_iter().chain([want.clone()]).collect();
+        seen.stand_in_for(&releases.in_place_only(&candidates)?);
+        Ok(seen)
     }
 
     pub fn step(&self, want: &Sha) -> Result<Action> {
@@ -71,13 +77,14 @@ impl Engine {
 
     pub fn apply(&self, action: &Action) -> Result<()> {
         let Ports {
+            releases,
             runtime,
             router,
             ledger,
             ..
         } = &self.ports;
         match action {
-            Action::Build(sha) => self.blame(sha, Reason::BuildFailed, runtime.build(sha)),
+            Action::Build(sha) => self.blame(sha, Reason::BuildFailed, releases.build(sha)),
             Action::Start(sha) => self.blame(sha, Reason::StartFailed, runtime.start(sha)),
             Action::Replace(sha, Jobs::Skip) => runtime.replace(sha, Jobs::Skip),
             Action::Replace(sha, Jobs::Run) => {

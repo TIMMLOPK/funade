@@ -38,9 +38,10 @@ impl Time {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Health {
+    #[default]
     Unknown,
     Passing,
     Failing,
@@ -57,6 +58,8 @@ pub enum RunState {
 pub struct Instance {
     pub started: Time,
     pub state: RunState,
+    #[serde(default)]
+    pub health: Health,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -145,7 +148,6 @@ impl Default for Policy {
 pub struct Seen {
     pub built: BTreeSet<Sha>,
     pub instances: BTreeMap<Sha, Instance>,
-    pub health: BTreeMap<Sha, Health>,
     pub routed: Option<Sha>,
     pub verdicts: BTreeMap<Sha, Verdict>,
     pub in_place: InPlace,
@@ -165,7 +167,25 @@ impl Seen {
     }
 
     pub fn health(&self, sha: &Sha) -> Health {
-        self.health.get(sha).copied().unwrap_or(Health::Unknown)
+        self.instances
+            .get(sha)
+            .map_or(Health::Unknown, |instance| instance.health)
+    }
+
+    pub fn stand_in_for<'a>(&mut self, in_place_only: impl IntoIterator<Item = &'a Sha>) {
+        for sha in in_place_only {
+            let standing = self.in_place_is(sha) && self.in_place.state == RunState::Running;
+            if self.instances.contains_key(sha) || self.failed(sha) || !standing {
+                continue;
+            }
+            let services = &self.in_place;
+            let stand_in = Instance {
+                started: services.started,
+                state: services.state,
+                health: services.health,
+            };
+            self.instances.insert(sha.clone(), stand_in);
+        }
     }
 
     pub fn healthy(&self, sha: &Sha) -> bool {

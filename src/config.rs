@@ -8,6 +8,7 @@ use serde::Deserialize;
 use crate::contract::Failure;
 use crate::host::{Proxy, Stage, run};
 use crate::model::Policy;
+use crate::release::validate_name;
 
 pub const VARIABLE: &str = "FUNADE_CONFIG";
 pub const DEFAULT: &str = "/etc/funade/config.json";
@@ -53,6 +54,12 @@ impl Default for Timers {
     }
 }
 
+impl Timers {
+    fn problem(&self) -> Option<String> {
+        (self.tick == 0).then(|| "`policy.tick` must be at least 1".to_owned())
+    }
+}
+
 fn root() -> PathBuf {
     "/var/lib/funade".into()
 }
@@ -73,6 +80,15 @@ impl Config {
         if config.stages.is_empty() {
             return Err(wrong("names no stages".into()));
         }
+        validate_name("app", &config.app)
+            .map_err(|error| wrong(format!("is not valid: {error}")))?;
+        for stage in config.stages.keys() {
+            validate_name("stage", stage)
+                .map_err(|error| wrong(format!("is not valid: {error}")))?;
+        }
+        if let Some(problem) = config.policy.problem() {
+            return Err(wrong(format!("is not valid: {problem}")));
+        }
         Ok(config)
     }
 
@@ -80,7 +96,7 @@ impl Config {
         Policy {
             gate_timeout: Duration::from_secs(self.policy.gate_timeout),
             soak: Duration::from_secs(self.policy.soak),
-            tick: Duration::from_secs(self.policy.tick.max(1)),
+            tick: Duration::from_secs(self.policy.tick),
         }
     }
 
@@ -125,7 +141,6 @@ impl Config {
             proxy: self.proxy.clone(),
             stage: name,
         };
-        stage.target(&crate::model::Sha::new("0"))?;
         Ok(stage)
     }
 }

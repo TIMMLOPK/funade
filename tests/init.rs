@@ -29,6 +29,7 @@ fn setup(dir: &Path) -> Setup {
         proxy: Proxy {
             dir: dir.join("etc/proxy"),
             container: "funade-caddy".into(),
+            network: funade::host::EDGE_NETWORK.into(),
         },
         binary: dir.join("bin/funade"),
         unit: dir.join("systemd/funade.service"),

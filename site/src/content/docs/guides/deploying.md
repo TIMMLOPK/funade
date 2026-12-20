@@ -44,4 +44,5 @@ Traffic moves to the previous release that passed, in one step, without running 
 
 - **Migrations must work with both versions.** The old and new release run side by side against one database while traffic moves, and a rollback does not undo a migration. Add columns before using them; remove them a release after the code stops using them.
 - **Services with a volume, workers and jobs are replaced in place.** A change to them causes a short restart of that service.
+- **Your Compose networks and volumes are used as written.** Funade adds one network, `funade-edge`, to the services that take traffic so Caddy can reach them. A service that sets `network_mode` cannot take traffic.
 - **Variables written as `${NAME}` in the Compose file** are filled in on the server. Declare a new variable in the Compose file for the service that reads it.

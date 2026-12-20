@@ -316,3 +316,95 @@ fn live_release_that_dies_after_passing_stalls_a_deploy_of_itself() {
     );
     assert!(POLICY.soak > Duration::ZERO);
 }
+
+fn in_place_only(sim: &Sim, shas: &[&Sha]) {
+    let mut world = sim.world();
+    world
+        .in_place_only
+        .extend(shas.iter().map(|sha| (*sha).clone()));
+}
+
+#[test]
+fn app_where_nothing_takes_traffic_goes_live_through_the_in_place_gate() {
+    let sim = Sim::new();
+    let (a, b) = (sha("a"), sha("b"));
+    in_place_only(&sim, &[&a, &b]);
+    let engine = engine(&sim);
+
+    let steps = settle(&engine, &sim, &a);
+    assert_eq!(
+        steps,
+        [
+            Build(a.clone()),
+            Replace(a.clone(), Run),
+            Admit(a.clone()),
+            Confirm(a.clone())
+        ]
+    );
+    assert_eq!(live(&sim), Some(a.clone()));
+    assert!(running(&sim).is_empty(), "nothing runs beside");
+
+    let steps = settle(&engine, &sim, &b);
+    assert_eq!(
+        steps,
+        [
+            Build(b.clone()),
+            Replace(b.clone(), Run),
+            Admit(b.clone()),
+            Confirm(b.clone())
+        ]
+    );
+    assert_eq!(live(&sim), Some(b.clone()));
+    assert_eq!(in_place(&sim), Some(b));
+}
+
+#[test]
+fn app_where_nothing_takes_traffic_goes_back_when_its_worker_crashes() {
+    let sim = Sim::new();
+    let (a, b) = (sha("a"), sha("b"));
+    in_place_only(&sim, &[&a, &b]);
+    let engine = engine(&sim);
+    settle(&engine, &sim, &a);
+    sim.script(&b, Behaviour::WorkerCrashes);
+
+    let outcome = engine.deploy(&b).unwrap();
+    assert_eq!(
+        outcome,
+        Outcome::Failed {
+            sha: b.clone(),
+            reason: Reason::StartFailed,
+            live: Some(a.clone()),
+        }
+    );
+    assert_eq!(in_place(&sim), Some(a.clone()), "the old workers are back");
+    assert_eq!(settle(&engine, &sim, &b), [], "nothing flaps afterwards");
+    assert_eq!(live(&sim), Some(a));
+}
+
+#[test]
+fn proxy_that_refuses_a_release_blames_it_and_keeps_the_live_one() {
+    let sim = serving_a();
+    let (a, b) = (sha("a"), sha("b"));
+    sim.script(&b, Behaviour::RouteFails);
+    let outcome = engine(&sim).deploy(&b).unwrap();
+    assert_eq!(
+        outcome,
+        Outcome::Failed {
+            sha: b,
+            reason: Reason::StartFailed,
+            live: Some(a.clone()),
+        }
+    );
+    assert_eq!(live(&sim), Some(a));
+}
+
+#[test]
+fn proxy_that_is_down_is_an_error_and_blames_no_release() {
+    let sim = serving_a();
+    let b = sha("b");
+    sim.world().router_down = true;
+    let error = engine(&sim).deploy(&b).unwrap_err();
+    assert!(matches!(error, PortError::Unavailable(_)), "{error}");
+    assert_eq!(sim.world().verdicts.get(&b), None);
+    assert_eq!(live(&sim), Some(sha("a")));
+}

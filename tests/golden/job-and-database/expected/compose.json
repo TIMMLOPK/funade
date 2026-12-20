@@ -1,8 +1,11 @@
 {
   "networks": {
     "default": {
+      "name": "shop-prod_default"
+    },
+    "funade-edge": {
       "external": true,
-      "name": "funade-shop-prod"
+      "name": "funade-edge"
     }
   },
   "services": {
@@ -100,7 +103,12 @@
         "funade.stage": "prod"
       },
       "networks": {
-        "default": null
+        "default": null,
+        "funade-edge": {
+          "aliases": [
+            "funade-shop-prod-3f9a1c0d2b4e-web"
+          ]
+        }
       }
     },
     "worker": {
@@ -129,7 +137,6 @@
   },
   "volumes": {
     "db-data": {
-      "external": true,
       "name": "shop-prod_db-data"
     }
   }

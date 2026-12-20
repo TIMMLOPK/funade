@@ -1,0 +1,11 @@
+services:
+  web:
+    image: busybox:1.36
+    command: ["httpd", "-f", "-p", "3000"]
+    expose: ["3000"]
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          memory: 64m
+    restart: unless-stopped
