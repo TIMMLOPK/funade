@@ -1,0 +1,10 @@
+services:
+  web:
+    build: ./site
+    expose:
+      - "80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:80/"]
+      interval: 5s
+      timeout: 3s
+      retries: 3

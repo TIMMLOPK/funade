@@ -1,0 +1,4 @@
+funade.dev {
+    encode gzip zstd
+    import funade/web.caddy
+}
