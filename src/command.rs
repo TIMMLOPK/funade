@@ -57,6 +57,11 @@ fn on_server(command: &Command, stage: &Stage, engine: &Engine) -> Result<Output
         Command::Init { .. } => {
             return Err(Failure::refused("init sets up a server"));
         }
+        Command::Add { .. } => {
+            return Err(Failure::refused(
+                "`add` writes files into the app's repository on your machine",
+            ));
+        }
         Command::Deploy => {
             let _held = host::lock(stage)?;
             host::fetch(stage)?;

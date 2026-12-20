@@ -3,6 +3,8 @@ title: Next.js & Node.js
 description: Deploy Next.js, Remix, Nuxt, Astro SSR, Express or Hono with Funade.
 ---
 
+`funade add node` writes a `Dockerfile` and `compose.yaml` for this stack into your repository ([the item](/r/node.json)). They are a starting point you own: edit them like any other file. Then run `funade add proxy --domain <your domain>` for the `Caddyfile`. The recipe below explains each piece.
+
 Works for Next.js (standalone output), Remix, Nuxt, Astro SSR, Express, or Hono.
 
 **`compose.yaml`**

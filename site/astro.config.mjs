@@ -63,6 +63,7 @@ export default defineConfig({
 					label: 'Reference',
 					items: [
 						{ label: 'Commands', slug: 'reference/commands' },
+						{ label: 'Registry items', slug: 'reference/registry' },
 						{ label: 'Replies', slug: 'reference/replies' },
 						{ label: 'Configuration', slug: 'reference/configuration' },
 					],

@@ -67,6 +67,35 @@ pub enum Command {
         about = "The server of each stage of this repository, how ssh reaches it, and whether logging in works"
     )]
     Servers,
+    #[command(
+        about = "Copy the files of a registry item into this repository: a built-in stack, `proxy` for a Caddyfile, a URL, a path to an item's JSON, or @namespace/name. Nothing from the item runs, and no file is overwritten"
+    )]
+    Add {
+        #[arg(
+            help = "static, node, python, go, rust, worker, proxy, https://…/item.json, ./item.json or @namespace/name"
+        )]
+        item: String,
+        #[arg(
+            long,
+            help = "With `proxy`: the domain that serves the app, or :80 for plain HTTP"
+        )]
+        domain: Option<String>,
+        #[arg(
+            long,
+            help = "With `proxy`: the Compose service to route. Found from compose.yaml when left out"
+        )]
+        service: Option<String>,
+        #[arg(
+            long,
+            help = "Write an item that is not built in without asking; only once a person has read it"
+        )]
+        yes: bool,
+        #[arg(
+            long,
+            help = "Write nothing; show every file, its content and any flagged setting"
+        )]
+        dry_run: bool,
+    },
     #[command(about = "Keep every stage on what git wants, for as long as the server is up")]
     Daemon,
     #[command(about = "Go back to an earlier release that passed")]

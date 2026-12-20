@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
+use funade::add::{self, Request, Terminal};
 use funade::cli::{Cli, Command};
 use funade::command::{self, Output};
 use funade::config::{Config, current_branch};
@@ -42,6 +43,31 @@ fn run(cli: &Cli) -> Result<Output, Failure> {
         }
     }
     let here = Path::new(".");
+    if let Command::Add {
+        item,
+        domain,
+        service,
+        yes,
+        dry_run,
+    } = &cli.command
+    {
+        if cli.server.is_some() || cli.stage.is_some() {
+            return Err(Failure::refused(
+                "`add` writes files into this repository on your machine; leave out --server and --stage",
+            ));
+        }
+        let request = Request {
+            item: item.clone(),
+            domain: domain.clone(),
+            service: service.clone(),
+            yes: *yes,
+            dry_run: *dry_run,
+        };
+        let mut terminal = Terminal {
+            interactive: remote::interactive(),
+        };
+        return Ok(add::run_in(&request, here, &mut terminal));
+    }
     if matches!(cli.command, Command::Servers) {
         return Ok(servers::run(cli, here, std::io::stdout().is_terminal()));
     }

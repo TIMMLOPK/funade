@@ -3,6 +3,8 @@ title: Vite & static sites
 description: Deploy static sites and SPAs built with Vite, React, Vue or Astro.
 ---
 
+`funade add static` writes a `Dockerfile` and `compose.yaml` for this stack into your repository ([the item](/r/static.json)). They are a starting point you own: edit them like any other file. Then run `funade add proxy --domain <your domain>` for the `Caddyfile`. The recipe below explains each piece.
+
 Build your static bundle in a multi-stage `Dockerfile` and serve it with a lightweight web server like Caddy or Nginx.
 
 **`Dockerfile`**

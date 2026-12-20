@@ -384,7 +384,14 @@ fn init_sets_up_the_server_then_remembers_it_and_adds_the_git_remote() {
         .iter()
         .map(|hint| hint["cmd"].as_str().unwrap())
         .collect();
-    assert_eq!(next, ["git push funade main", "funade status"]);
+    assert_eq!(
+        next,
+        [
+            "funade add <stack>",
+            "git push funade main",
+            "funade status"
+        ]
+    );
 
     let (_, got) = bed.funade(&["init", "shop"], &[]);
     assert_eq!(bed.read("dest").unwrap(), "deploy@203.0.113.7");
@@ -412,7 +419,7 @@ fn init_takes_a_stage_named_remote_when_funade_points_elsewhere() {
         git(&bed.repo, &["remote", "get-url", "funade-prod"]),
         "ssh://deploy@h:2222/srv/git/shop.git"
     );
-    assert_eq!(got["next"][0]["cmd"], "git push funade-prod main");
+    assert_eq!(got["next"][1]["cmd"], "git push funade-prod main");
 }
 
 #[test]
@@ -598,8 +605,8 @@ fn each_stage_reaches_its_own_server_and_follows_the_branch_checked_out() {
         git(&bed.repo, &["remote", "get-url", "funade-staging"]),
         "root@staging-host:/srv/git/shop.git"
     );
-    assert_eq!(got["next"][0]["cmd"], "git push funade-staging develop");
-    assert_eq!(got["next"][1]["cmd"], "funade status --stage staging");
+    assert_eq!(got["next"][1]["cmd"], "git push funade-staging develop");
+    assert_eq!(got["next"][2]["cmd"], "funade status --stage staging");
 
     bed.reply(&json!({"ok": true}));
     bed.funade(&["status"], &[]);

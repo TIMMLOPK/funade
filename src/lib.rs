@@ -1,4 +1,5 @@
 pub mod adapters;
+pub mod add;
 pub mod cli;
 pub mod command;
 pub mod compile;

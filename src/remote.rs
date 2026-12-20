@@ -8,6 +8,7 @@ use std::thread;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::add;
 use crate::cli::{Cli, Command};
 use crate::command::Output;
 use crate::config::{Config, current_branch};
@@ -397,6 +398,7 @@ pub fn forwarded_args(cli: &Cli, picked: Option<&str>, branch: Option<String>) -
         Command::Deploy => tail.push("deploy".into()),
         Command::Daemon => tail.push("daemon".into()),
         Command::Servers => tail.push("servers".into()),
+        Command::Add { item, .. } => tail.extend(["add".into(), "--".into(), item.clone()]),
         Command::Logs {
             service,
             errors,
@@ -765,10 +767,13 @@ fn init(
     let url = server.git_url(&repo);
     let mut next = Vec::new();
     let (remote, change) = add_remote(&stage, &url, dir, &mut next)?;
+    let filled = add::fill_missing(&add::root_of(dir), &mut || add::ask_domain(interactive));
+    next.extend(filled.next);
     if let Some(steps) = reply["steps"].as_array_mut() {
         steps.push(json!({"what": "server setting", "at": format!(".git/config {server_key}"), "change": setting}));
         steps
             .push(json!({"what": "git remote", "at": format!("{remote} {url}"), "change": change}));
+        steps.extend(filled.steps);
     }
     next.push(hint(
         format!("git push {remote} {branch}"),

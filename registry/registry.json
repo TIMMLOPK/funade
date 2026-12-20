@@ -1,0 +1,110 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry.json",
+  "name": "funade",
+  "homepage": "https://github.com/TIMMLOPK/funade",
+  "items": [
+    {
+      "name": "static",
+      "type": "registry:item",
+      "title": "Static site",
+      "description": "A Vite, Astro or other static build served by Caddy, with a health check.",
+      "files": [
+        {
+          "path": "registry/static/Dockerfile",
+          "type": "registry:file",
+          "target": "Dockerfile"
+        },
+        {
+          "path": "registry/static/compose.yaml",
+          "type": "registry:file",
+          "target": "compose.yaml"
+        }
+      ]
+    },
+    {
+      "name": "node",
+      "type": "registry:item",
+      "title": "Node.js",
+      "description": "A Node.js server on port 3000: Next.js (standalone), Remix, Nuxt, Astro SSR, Express or Hono.",
+      "files": [
+        {
+          "path": "registry/node/Dockerfile",
+          "type": "registry:file",
+          "target": "Dockerfile"
+        },
+        {
+          "path": "registry/node/compose.yaml",
+          "type": "registry:file",
+          "target": "compose.yaml"
+        }
+      ]
+    },
+    {
+      "name": "python",
+      "type": "registry:item",
+      "title": "Python + Postgres",
+      "description": "A Python web server on port 8000 with Postgres and a migration job that runs first.",
+      "files": [
+        {
+          "path": "registry/python/Dockerfile",
+          "type": "registry:file",
+          "target": "Dockerfile"
+        },
+        {
+          "path": "registry/python/compose.yaml",
+          "type": "registry:file",
+          "target": "compose.yaml"
+        }
+      ]
+    },
+    {
+      "name": "go",
+      "type": "registry:item",
+      "title": "Go",
+      "description": "A Go binary on port 8080 in a small Alpine image.",
+      "files": [
+        {
+          "path": "registry/go/Dockerfile",
+          "type": "registry:file",
+          "target": "Dockerfile"
+        },
+        {
+          "path": "registry/go/compose.yaml",
+          "type": "registry:file",
+          "target": "compose.yaml"
+        }
+      ]
+    },
+    {
+      "name": "rust",
+      "type": "registry:item",
+      "title": "Rust",
+      "description": "A Rust binary on port 8080. Set the BIN build argument to your binary's name.",
+      "files": [
+        {
+          "path": "registry/rust/Dockerfile",
+          "type": "registry:file",
+          "target": "Dockerfile"
+        },
+        {
+          "path": "registry/rust/compose.yaml",
+          "type": "registry:file",
+          "target": "compose.yaml"
+        }
+      ]
+    },
+    {
+      "name": "worker",
+      "type": "registry:item",
+      "title": "Worker or bot",
+      "description": "A service with no HTTP endpoint, restarted in place on every deploy. Bring your own Dockerfile.",
+      "files": [
+        {
+          "path": "registry/worker/compose.yaml",
+          "type": "registry:file",
+          "target": "compose.yaml"
+        }
+      ]
+    }
+  ]
+}

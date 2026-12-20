@@ -3,6 +3,8 @@ title: Rust
 description: Deploy a Rust binary with a small distroless image and a built-in health check.
 ---
 
+`funade add rust` writes a `Dockerfile` and `compose.yaml` for this stack into your repository ([the item](/r/rust.json)). They are a starting point you own: edit them like any other file. Then run `funade add proxy --domain <your domain>` for the `Caddyfile`. The recipe below explains each piece.
+
 Build in release mode and copy the binary into a minimal runtime image. Replace `server` with your binary's name.
 
 **`Dockerfile`**

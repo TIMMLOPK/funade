@@ -3,6 +3,8 @@ title: Python + Postgres
 description: Deploy FastAPI or Django with Postgres and a migration step.
 ---
 
+`funade add python` writes a `Dockerfile` and `compose.yaml` for this stack into your repository ([the item](/r/python.json)). They are a starting point you own: edit them like any other file. Then run `funade add proxy --domain <your domain>` for the `Caddyfile`. The recipe below explains each piece.
+
 Includes a Postgres database with persistent storage and a migration job that runs before the web server starts.
 
 **`compose.yaml`**

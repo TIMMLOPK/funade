@@ -40,6 +40,7 @@ Every command prints one JSON object. Read `ok`, then follow `next`.
 | `funade logs [service]` | The last lines of each service of the live release. `--release <sha>` reads another release, including one that failed and was removed. `--errors` keeps only lines that look like errors. `--build` gives the build output. |
 | `funade rollback [sha]` | Moves traffic back to a release that passed. With no commit it picks the one that was live before. |
 | `funade init <app> --server <user@host>` | Sets up a new server for this app over SSH and remembers it. Run it only when the person asks for a new server. |
+| `funade add <item>` | Writes the deploy files of a stack into the repository: `static`, `node`, `python`, `go`, `rust` or `worker`. `funade add proxy --domain <domain>` writes the `Caddyfile`; ask the person for the domain. Runs on this machine, never overwrites a file, and the new files still need a commit. |
 
 Add `--stage <name>` when the app has more than one stage and you are not on that stage's branch.
 
@@ -85,6 +86,7 @@ Roll back first and debug second. Do not push a fix while users are affected unl
 - **Migrations must work with both versions.** The old and the new release run side by side against one database while traffic moves, and a rollback does not undo a migration. Add columns before using them; remove them a release after the code stops using them.
 - **A service takes traffic only if the repository's `Caddyfile` imports `funade/<service>.caddy`.** Such a service needs a `healthcheck` in the Compose file, or Funade can only check that it stays up.
 - **Services with a volume, workers and jobs are replaced in place.** A change to them causes a short restart of that service. An app where no service takes traffic deploys this way too.
+- **Files from someone else go through `funade add <url or @namespace/name> --dry-run` first.** Show the person the files and every entry in `flags`, and run it again with `--yes` only after they agree. Never add `--yes` on your own judgement.
 - **Variables written as `${NAME}` in the Compose file** are filled in on the server. A new variable has to be declared in the Compose file for the service that reads it.
 
 ## Reporting back

@@ -40,6 +40,7 @@ This sets everything up for you—and it's safe to run again later if you want t
 - Starts Caddy on ports 80 and 443 to handle web traffic and HTTPS
 - Starts the `funade` background service so future pushes deploy automatically
 - Remembers the server for this repository and adds a `funade` git remote, so later commands need no `--server`
+- Writes a `Dockerfile` and `compose.yaml` for your stack if the repository has no Compose file yet, and, in a terminal, a `Caddyfile` for the domain you give. It never overwrites a file you have
 
 Prefer working on the server? Run the installer there and then `sudo funade init shop`. Every command works the same on the server.
 
@@ -68,7 +69,14 @@ You can customize the defaults with flags:
 
 ## 2. Add a Compose file and Caddyfile to your app
 
-Funade needs two files in your app's repository:
+Funade needs two files in your app's repository. `funade add` writes them for common stacks, and from then on they are yours to edit:
+
+```sh
+funade add static                          # or node, python, go, rust, worker
+funade add proxy --domain app.example.com
+```
+
+To write them by hand instead:
 
 1. **`compose.yaml`** — your normal Docker Compose file. Add a `healthcheck` to any web service so Funade knows when it's ready before sending traffic to it:
 
