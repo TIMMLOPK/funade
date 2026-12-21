@@ -15,7 +15,7 @@ impl<T: Serialize> From<Reply<T>> for Output {
     fn from(reply: Reply<T>) -> Self {
         Output {
             ok: reply.ok,
-            json: serde_json::to_string_pretty(&reply).expect("a reply serialises"),
+            json: serde_json::to_string_pretty(&reply).expect("reply serialization failed"),
         }
     }
 }

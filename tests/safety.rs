@@ -3,10 +3,12 @@ mod common;
 use std::time::Duration;
 
 use common::{POLICY, engine, sha};
-use funade::model::{Action, Health, Instance, Jobs, Reason, RunState, Seen, Sha, Time, Verdict};
+use funade::model::{
+    Action, Health, Instance, Jobs, ObservedState, Reason, RunState, Sha, Time, Verdict,
+};
 use funade::ports::Clock;
 use funade::reconcile::next;
-use funade::sim::{Applied, Behaviour, Sim};
+use funade::sim::{Applied, Behavior, Sim};
 
 struct Rng(u64);
 
@@ -29,17 +31,17 @@ impl Rng {
 
 const SHAS: [&str; 4] = ["a", "b", "c", "d"];
 
-fn any_behaviour(rng: &mut Rng) -> Behaviour {
+fn random_behavior(rng: &mut Rng) -> Behavior {
     match rng.below(14) {
-        0 => Behaviour::NeverHealthy,
-        1 => Behaviour::Exits,
-        2 => Behaviour::BreaksAfter(Duration::from_secs(10 + rng.below(400))),
-        3 => Behaviour::BuildFails,
-        4 => Behaviour::StartFails,
-        5 => Behaviour::WorkerCrashes,
-        6 => Behaviour::WorkerHangs,
-        7 => Behaviour::JobFails,
-        _ => Behaviour::Healthy,
+        0 => Behavior::NeverHealthy,
+        1 => Behavior::Exits,
+        2 => Behavior::BreaksAfter(Duration::from_secs(10 + rng.below(400))),
+        3 => Behavior::BuildFails,
+        4 => Behavior::StartFails,
+        5 => Behavior::WorkerCrashes,
+        6 => Behavior::WorkerHangs,
+        7 => Behavior::JobFails,
+        _ => Behavior::Healthy,
     }
 }
 
@@ -55,7 +57,7 @@ fn any_server(rng: &mut Rng) -> Sim {
     let mut world = sim.world();
     for name in SHAS {
         let sha = sha(name);
-        world.behaviours.insert(sha.clone(), any_behaviour(rng));
+        world.behaviors.insert(sha.clone(), random_behavior(rng));
         if rng.chance(50) {
             world.built.insert(sha.clone());
         }
@@ -102,7 +104,7 @@ fn any_server(rng: &mut Rng) -> Sim {
     sim
 }
 
-fn check(action: &Action, want: &Sha, seen: &Seen) {
+fn check(action: &Action, want: &Sha, seen: &ObservedState) {
     let live = seen.routed.as_ref();
     match action {
         Action::Retire(sha) | Action::Evict(sha) => {
@@ -179,7 +181,7 @@ fn run(sim: &Sim, want: &Sha, span: Duration, seed: u64) {
     }
 }
 
-fn assert_at_rest(sim: &Sim, want: &Sha, seed: u64) -> Seen {
+fn assert_at_rest(sim: &Sim, want: &Sha, seed: u64) -> ObservedState {
     let seen = engine(sim).observe(want).unwrap();
     let action = next(want, &seen, sim.now(), &POLICY);
     assert_eq!(
@@ -191,7 +193,7 @@ fn assert_at_rest(sim: &Sim, want: &Sha, seed: u64) -> Seen {
 }
 
 #[test]
-fn loop_is_safe_and_converges_from_any_server() {
+fn reconcile_loop_is_safe_and_converges() {
     for seed in 1..=5000u64 {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let sim = any_server(&mut rng);

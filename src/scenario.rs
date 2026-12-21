@@ -11,7 +11,7 @@ use crate::engine::Engine;
 use crate::host::{self, Proxy, Stage};
 use crate::model::{Action, Policy, Sha, Verdict};
 use crate::ports::Clock;
-use crate::sim::{Behaviour, Sim, World};
+use crate::sim::{Behavior, Sim, World};
 
 pub const VARIABLE: &str = "FUNADE_WORLD";
 
@@ -45,7 +45,7 @@ pub struct Rule {
     pub file: String,
     pub text: String,
     pub present: bool,
-    pub behaviour: Behaviour,
+    pub behavior: Behavior,
     pub service: String,
     pub lines: Vec<String>,
 }
@@ -145,7 +145,7 @@ impl Scenario {
     }
 
     pub fn save(&self, file: &Path) -> Result<(), Failure> {
-        let text = serde_json::to_string_pretty(self).expect("a world serialises");
+        let text = serde_json::to_string_pretty(self).expect("world serialization failed");
         fs::write(file, text).map_err(|e| {
             Failure::not_configured(format!(
                 "the world in {} cannot be saved: {e}",
@@ -172,21 +172,21 @@ impl Scenario {
     }
 
     fn script(&mut self, sha: &Sha) {
-        if self.world.behaviours.contains_key(sha) {
+        if self.world.behaviors.contains_key(sha) {
             return;
         }
         let applies = |rule: &&Rule| {
             let file = format!("{sha}:{}", rule.file);
-            let shown = host::run("git", &["show", &file], &self.repo).unwrap_or_default();
-            shown.contains(&rule.text) == rule.present
+            let content = host::run("git", &["show", &file], &self.repo).unwrap_or_default();
+            content.contains(&rule.text) == rule.present
         };
-        let mut behaviour = Behaviour::Healthy;
+        let mut behavior = Behavior::Healthy;
         if let Some(rule) = self.rules.iter().find(applies) {
-            behaviour = rule.behaviour;
+            behavior = rule.behavior;
             let says = self.world.says.entry(sha.clone()).or_default();
             says.insert(rule.service.clone(), rule.lines.clone());
         }
-        self.world.behaviours.insert(sha.clone(), behaviour);
+        self.world.behaviors.insert(sha.clone(), behavior);
     }
 
     pub fn create(name: &str, dir: &Path) -> Result<PathBuf, Failure> {
@@ -229,7 +229,7 @@ impl Scenario {
 
         let sim = Sim::new();
         let engine = Engine::new(sim.ports(), POLICY);
-        sim.script(&first, Behaviour::Healthy);
+        sim.script(&first, Behavior::Healthy);
         settle(&engine, &sim, &first)?;
 
         let lines = |lines: &[&str]| lines.iter().map(|line| (*line).to_owned()).collect();
@@ -244,7 +244,7 @@ impl Scenario {
                     file: "app/server.js".into(),
                     text: "db.ping(".into(),
                     present: true,
-                    behaviour: Behaviour::NeverHealthy,
+                    behavior: Behavior::NeverHealthy,
                     service: "web".into(),
                     lines: lines(&[
                         "listening on :3000",
@@ -261,7 +261,7 @@ impl Scenario {
                     file: "compose.yaml".into(),
                     text: "QUEUE_URL".into(),
                     present: false,
-                    behaviour: Behaviour::WorkerCrashes,
+                    behavior: Behavior::WorkerCrashes,
                     service: "worker".into(),
                     lines: lines(&[
                         "starting worker",
@@ -274,7 +274,7 @@ impl Scenario {
             "bad-release-live" => {
                 write("app/server.js", &SERVER.replace("'checkout'", "undefined"))?;
                 let second = commit("Tidy the checkout page")?;
-                sim.script(&second, Behaviour::Healthy);
+                sim.script(&second, Behavior::Healthy);
                 settle(&engine, &sim, &second)?;
                 second
             }
@@ -284,7 +284,7 @@ impl Scenario {
                     file: "compose.yaml".into(),
                     text: "services".into(),
                     present: true,
-                    behaviour: Behaviour::BuildFails,
+                    behavior: Behavior::BuildFails,
                     service: "build".into(),
                     lines: lines(&[
                         "#7 [web 3/4] RUN npm ci",

@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::Command;
 
 #[test]
-fn funade_reads_a_repo_that_another_user_owns() {
+fn git_reads_repo_owned_by_another_user() {
     let repo = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("owned-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&repo);
     let git = |args: &[&str]| {

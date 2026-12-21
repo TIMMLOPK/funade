@@ -18,7 +18,7 @@ pub const UNIT: &str = "/etc/systemd/system/funade.service";
 pub const PROXY_DIR: &str = "/etc/funade/proxy";
 pub const PROXY_CONTAINER: &str = "funade-caddy";
 pub const REPOS: &str = "/srv/git";
-pub const NEEDS: [&str; 3] = ["docker", "git", "systemctl"];
+pub const REQUIRED_PROGRAMS: [&str; 3] = ["docker", "git", "systemctl"];
 
 #[derive(Clone, Debug)]
 pub struct Setup {
@@ -54,7 +54,7 @@ impl Owner {
         Some(Owner { name, uid, gid })
     }
 
-    fn of_sudo() -> Option<Owner> {
+    fn from_env() -> Option<Owner> {
         let var = |name: &str| env::var(name).ok();
         Owner::from_sudo(
             var("SUDO_USER").as_deref(),
@@ -83,11 +83,11 @@ impl Setup {
             },
             binary: BINARY.into(),
             unit: UNIT.into(),
-            owner: Owner::of_sudo(),
+            owner: Owner::from_env(),
         }
     }
 
-    fn service(&self) -> String {
+    fn service_name(&self) -> String {
         let name = self.unit.file_name().unwrap_or_default();
         name.to_string_lossy().into_owned()
     }
@@ -120,7 +120,7 @@ impl Setup {
             "proxy": {"dir": self.proxy.dir, "container": self.proxy.container},
             "stages": {self.stage.clone(): {"branch": self.branch}},
         });
-        serde_json::to_string_pretty(&config).expect("a config serialises") + "\n"
+        serde_json::to_string_pretty(&config).expect("config serialization failed") + "\n"
     }
 }
 
@@ -142,26 +142,29 @@ pub enum Change {
 }
 
 #[derive(Debug, Serialize)]
-pub struct Done {
+pub struct InitStep {
     pub what: &'static str,
     pub at: String,
     pub change: Change,
 }
 
 #[derive(Debug, Serialize)]
-pub struct Initialised {
+pub struct InitResult {
     pub app: String,
     pub stage: String,
     pub branch: String,
-    pub steps: Vec<Done>,
+    pub steps: Vec<InitStep>,
 }
 
-pub fn run_on(setup: &Setup, system: &dyn System) -> Result<Reply<Initialised>, Failure> {
-    let missing: Vec<&str> = NEEDS.into_iter().filter(|p| !system.has(p)).collect();
+pub fn run_on(setup: &Setup, system: &dyn System) -> Result<Reply<InitResult>, Failure> {
+    let missing: Vec<&str> = REQUIRED_PROGRAMS
+        .into_iter()
+        .filter(|program| !system.has(program))
+        .collect();
     if !missing.is_empty() {
         return Err(unavailable(format!(
             "init needs {} on this server; install {} first",
-            NEEDS.join(", "),
+            REQUIRED_PROGRAMS.join(", "),
             missing.join(" and ")
         )));
     }
@@ -169,8 +172,8 @@ pub fn run_on(setup: &Setup, system: &dyn System) -> Result<Reply<Initialised>, 
     let config_change = check_config(setup)?;
 
     let mut steps = Vec::new();
-    let mut done = |what, at: &Path, change| {
-        steps.push(Done {
+    let mut record_step = |what, at: &Path, change| {
+        steps.push(InitStep {
             what,
             at: at.display().to_string(),
             change,
@@ -179,38 +182,38 @@ pub fn run_on(setup: &Setup, system: &dyn System) -> Result<Reply<Initialised>, 
     };
 
     let binary = install_binary(setup, system)?;
-    let binary = done("binary", &setup.binary, binary);
-    let repo = make_repo(setup)?;
-    done("repo", &setup.repo, repo);
+    let binary = record_step("binary", &setup.binary, binary);
+    let repo = ensure_bare_repo(setup)?;
+    record_step("repo", &setup.repo, repo);
     if let Some(owner) = &setup.owner {
-        let change = own(&setup.repo, owner)?;
+        let change = chown_recursive(&setup.repo, owner)?;
         let at = PathBuf::from(format!("{} {}", setup.repo.display(), owner.name));
-        done("repo owner", &at, change);
+        record_step("repo owner", &at, change);
     }
     let config = match config_change {
         Change::Kept => Change::Kept,
-        _ => put(&setup.config, &setup.config_text())?,
+        _ => write_text_if_changed(&setup.config, &setup.config_text())?,
     };
-    let config = done("config", &setup.config, config);
+    let config = record_step("config", &setup.config, config);
     let caddyfile = setup.proxy.dir.join("Caddyfile");
     let proxy_file = if caddyfile.exists() {
         Change::Kept
     } else {
-        put(&caddyfile, "import sites/*/Caddyfile\n")?
+        write_text_if_changed(&caddyfile, "import sites/*/Caddyfile\n")?
     };
-    make_dir(&setup.proxy.dir.join("sites"))?;
-    done("proxy config", &caddyfile, proxy_file);
+    ensure_dir(&setup.proxy.dir.join("sites"))?;
+    record_step("proxy config", &caddyfile, proxy_file);
     let container = if system.container_exists(&setup.proxy.container)? {
         Change::Kept
     } else {
         system.start_proxy(&setup.proxy)?;
         Change::Created
     };
-    done("proxy", Path::new(&setup.proxy.container), container);
-    let unit = put(&setup.unit, &setup.unit_text())?;
-    done("daemon unit", &setup.unit, unit);
+    record_step("proxy", Path::new(&setup.proxy.container), container);
+    let unit = write_text_if_changed(&setup.unit, &setup.unit_text())?;
+    record_step("daemon unit", &setup.unit, unit);
 
-    let service = setup.service();
+    let service = setup.service_name();
     if unit != Change::Kept {
         system.systemctl(&["daemon-reload"])?;
     }
@@ -226,16 +229,16 @@ pub fn run_on(setup: &Setup, system: &dyn System) -> Result<Reply<Initialised>, 
         system.systemctl(&["start", &service])?;
         Change::Kept
     };
-    done("daemon", Path::new(&service), daemon);
+    record_step("daemon", Path::new(&service), daemon);
 
-    let remote = format!("{}:{}", system.address(), setup.repo.display());
+    let remote_url = format!("{}:{}", system.address(), setup.repo.display());
     let hint = |cmd: String, reason: &str| Hint {
         cmd,
         reason: reason.into(),
     };
     Ok(Reply {
         ok: true,
-        body: Initialised {
+        body: InitResult {
             app: setup.app.clone(),
             stage: setup.stage.clone(),
             branch: setup.branch.clone(),
@@ -243,16 +246,16 @@ pub fn run_on(setup: &Setup, system: &dyn System) -> Result<Reply<Initialised>, 
         },
         next: vec![
             hint(
-                format!("git remote add funade {remote}"),
-                "run in the app's repository on your machine",
+                format!("git remote add funade {remote_url}"),
+                "run in the app repository on your machine",
             ),
             hint(
                 format!("git push funade {}", setup.branch),
-                "the daemon deploys the pushed head",
+                "push to trigger the first deploy",
             ),
             hint(
                 "funade status".into(),
-                "see the verdict of the first deploy",
+                "check whether the first deploy went live",
             ),
         ],
     })
@@ -271,10 +274,10 @@ fn check_config(setup: &Setup) -> Result<Change, Failure> {
         )));
     }
     match config.stages.get(&setup.stage) {
-        Some(follows) if follows.branch == setup.branch => Ok(Change::Kept),
-        Some(follows) => Err(Failure::refused(format!(
+        Some(stage_cfg) if stage_cfg.branch == setup.branch => Ok(Change::Kept),
+        Some(stage_cfg) => Err(Failure::refused(format!(
             "the stage `{}` already follows the branch `{}` in {path}; edit the file to change it",
-            setup.stage, follows.branch
+            setup.stage, stage_cfg.branch
         ))),
         None => Err(Failure::refused(format!(
             "{path} has no stage `{}`; its stages are: {}",
@@ -289,13 +292,13 @@ fn install_binary(setup: &Setup, system: &dyn System) -> Result<Change, Failure>
     if fs::canonicalize(&source).ok() == fs::canonicalize(&setup.binary).ok() {
         return Ok(Change::Kept);
     }
-    let bytes = fs::read(&source).map_err(|e| io(&source, e))?;
-    let change = put_bytes(&setup.binary, &bytes)?;
+    let bytes = fs::read(&source).map_err(|e| io_error(&source, e))?;
+    let change = write_if_changed(&setup.binary, &bytes)?;
     set_executable(&setup.binary)?;
     Ok(change)
 }
 
-fn make_repo(setup: &Setup) -> Result<Change, Failure> {
+fn ensure_bare_repo(setup: &Setup) -> Result<Change, Failure> {
     let repo = &setup.repo;
     if repo.exists() {
         return match crate::host::git(repo, &["rev-parse", "--git-dir"]) {
@@ -307,25 +310,29 @@ fn make_repo(setup: &Setup) -> Result<Change, Failure> {
         };
     }
     let parent = repo.parent().unwrap_or(Path::new("/"));
-    make_dir(parent)?;
+    ensure_dir(parent)?;
     let path = repo.to_string_lossy();
-    let head = format!("--initial-branch={}", setup.branch);
-    run("git", &["init", "--quiet", "--bare", &head, &path], parent)?;
+    let initial_branch = format!("--initial-branch={}", setup.branch);
+    run(
+        "git",
+        &["init", "--quiet", "--bare", &initial_branch, &path],
+        parent,
+    )?;
     Ok(Change::Created)
 }
 
-pub fn own(path: &Path, owner: &Owner) -> Result<Change, Failure> {
+pub fn chown_recursive(path: &Path, owner: &Owner) -> Result<Change, Failure> {
     let mut changed = false;
     let mut pending = vec![path.to_path_buf()];
     while let Some(path) = pending.pop() {
-        let meta = fs::symlink_metadata(&path).map_err(|e| io(&path, e))?;
+        let meta = fs::symlink_metadata(&path).map_err(|e| io_error(&path, e))?;
         if meta.uid() != owner.uid || meta.gid() != owner.gid {
-            lchown(&path, Some(owner.uid), Some(owner.gid)).map_err(|e| io(&path, e))?;
+            lchown(&path, Some(owner.uid), Some(owner.gid)).map_err(|e| io_error(&path, e))?;
             changed = true;
         }
         if meta.is_dir() {
-            for entry in fs::read_dir(&path).map_err(|e| io(&path, e))? {
-                pending.push(entry.map_err(|e| io(&path, e))?.path());
+            for entry in fs::read_dir(&path).map_err(|e| io_error(&path, e))? {
+                pending.push(entry.map_err(|e| io_error(&path, e))?.path());
             }
         }
     }
@@ -336,34 +343,34 @@ pub fn own(path: &Path, owner: &Owner) -> Result<Change, Failure> {
     })
 }
 
-fn put(path: &Path, text: &str) -> Result<Change, Failure> {
-    put_bytes(path, text.as_bytes())
+fn write_text_if_changed(path: &Path, text: &str) -> Result<Change, Failure> {
+    write_if_changed(path, text.as_bytes())
 }
 
-fn put_bytes(path: &Path, bytes: &[u8]) -> Result<Change, Failure> {
+fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<Change, Failure> {
     let change = match fs::read(path) {
         Ok(old) if old == bytes => return Ok(Change::Kept),
         Ok(_) => Change::Updated,
         Err(_) => Change::Created,
     };
     if let Some(parent) = path.parent() {
-        make_dir(parent)?;
+        ensure_dir(parent)?;
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let fresh = path.with_file_name(format!(".{name}.new"));
-    fs::write(&fresh, bytes).map_err(|e| io(&fresh, e))?;
-    fs::rename(&fresh, path).map_err(|e| io(path, e))?;
+    let temp_path = path.with_file_name(format!(".{name}.new"));
+    fs::write(&temp_path, bytes).map_err(|e| io_error(&temp_path, e))?;
+    fs::rename(&temp_path, path).map_err(|e| io_error(path, e))?;
     Ok(change)
 }
 
-fn make_dir(dir: &Path) -> Result<(), Failure> {
-    fs::create_dir_all(dir).map_err(|e| io(dir, e))
+fn ensure_dir(dir: &Path) -> Result<(), Failure> {
+    fs::create_dir_all(dir).map_err(|e| io_error(dir, e))
 }
 
 #[cfg(unix)]
 fn set_executable(path: &Path) -> Result<(), Failure> {
     use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).map_err(|e| io(path, e))
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).map_err(|e| io_error(path, e))
 }
 
 #[cfg(not(unix))]
@@ -380,7 +387,7 @@ fn unavailable(detail: String) -> Failure {
     }
 }
 
-fn io(path: &Path, error: std::io::Error) -> Failure {
+fn io_error(path: &Path, error: std::io::Error) -> Failure {
     let hint = match error.kind() {
         std::io::ErrorKind::PermissionDenied => "; run init as root",
         _ => "",
@@ -443,11 +450,11 @@ impl System for Server {
 
     fn address(&self) -> String {
         let user = env::var("USER").unwrap_or_else(|_| "root".into());
-        let named = |args: &[&str]| {
+        let lookup = |args: &[&str]| {
             let out = run("hostname", args, Path::new("/")).ok()?;
             Some(out.trim().to_owned()).filter(|host| !host.is_empty())
         };
-        let host = named(&["-f"]).or_else(|| named(&[]));
+        let host = lookup(&["-f"]).or_else(|| lookup(&[]));
         format!("{user}@{}", host.unwrap_or_else(|| "localhost".into()))
     }
 }

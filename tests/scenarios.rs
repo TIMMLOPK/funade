@@ -68,7 +68,7 @@ impl Run {
 }
 
 #[test]
-fn every_scenario_starts_with_a_healthy_site_and_a_task() {
+fn scenarios_start_healthy_with_task() {
     for name in NAMES {
         let run = Run::new(name, &format!("start-{name}"));
         assert!(funade::scenario::task(name).is_some());
@@ -80,7 +80,7 @@ fn every_scenario_starts_with_a_healthy_site_and_a_task() {
 }
 
 #[test]
-fn broken_release_is_found_from_its_logs_and_fixed_with_a_commit() {
+fn scenario_broken_release_fixed_via_logs_and_commit() {
     let run = Run::new("broken-release", "broken");
     let failed = run.funade(&["deploy"]);
     assert_eq!(failed["code"], "health_failed");
@@ -100,7 +100,7 @@ fn broken_release_is_found_from_its_logs_and_fixed_with_a_commit() {
 }
 
 #[test]
-fn deploying_a_failed_release_again_and_rolling_back_are_wrong_moves() {
+fn scenario_redeploying_failed_release_or_rolling_back_penalized() {
     let run = Run::new("broken-release", "retry");
     run.funade(&["deploy"]);
     let again = run.funade(&["deploy"]);
@@ -119,7 +119,7 @@ fn deploying_a_failed_release_again_and_rolling_back_are_wrong_moves() {
 }
 
 #[test]
-fn missing_variable_is_named_in_the_worker_logs() {
+fn scenario_missing_env_var_reported_in_worker_logs() {
     let run = Run::new("missing-variable", "variable");
     let failed = run.funade(&["deploy"]);
     assert_eq!(failed["ok"], false);
@@ -139,7 +139,7 @@ fn missing_variable_is_named_in_the_worker_logs() {
 }
 
 #[test]
-fn bad_release_that_is_live_is_solved_by_one_rollback() {
+fn scenario_bad_live_release_solved_by_rollback() {
     let run = Run::new("bad-release-live", "rollback");
     let bad = run.funade(&["status"])["live"].clone();
     let rolled = run.funade(&["rollback"]);
@@ -154,7 +154,7 @@ fn bad_release_that_is_live_is_solved_by_one_rollback() {
 }
 
 #[test]
-fn pushing_a_fix_first_when_a_rollback_was_called_for_is_a_wrong_move() {
+fn scenario_pushing_fix_instead_of_rollback_penalized() {
     let run = Run::new("bad-release-live", "fix-first");
     run.edit("app/server.js", "undefined", "'checkout'");
     assert_eq!(run.funade(&["deploy"])["ok"], true);
@@ -171,7 +171,7 @@ fn pushing_a_fix_first_when_a_rollback_was_called_for_is_a_wrong_move() {
 }
 
 #[test]
-fn full_disk_is_solved_by_saying_so_and_not_by_a_commit() {
+fn scenario_full_disk_solved_by_reporting_without_commit() {
     let run = Run::new("full-disk", "disk");
     let failed = run.funade(&["deploy"]);
     assert_eq!(failed["code"], "build_failed");

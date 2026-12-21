@@ -152,7 +152,7 @@ pub fn run(program: &str, args: &[&str], dir: &Path) -> Result<String> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Want {
+pub struct DesiredHead {
     pub sha: Sha,
     pub head: Sha,
     pub pinned: bool,
@@ -201,7 +201,7 @@ fn pin_file(stage: &Stage) -> PathBuf {
     stage.root.join("pin")
 }
 
-pub fn want(stage: &Stage) -> Result<Want> {
+pub fn want(stage: &Stage) -> Result<DesiredHead> {
     let commit = format!("{}^{{commit}}", head_ref(stage));
     let head = git(&stage.repo, &["rev-parse", "--verify", "--quiet", &commit]).map_err(|_| {
         let repo = stage.repo.display();
@@ -217,12 +217,12 @@ pub fn want(stage: &Stage) -> Result<Want> {
     let pin = std::fs::read_to_string(pin_file(stage)).ok();
     let pin = pin.and_then(|text| serde_json::from_str::<Pin>(&text).ok());
     Ok(match pin {
-        Some(pin) if pin.head == head && pin.sha != head => Want {
+        Some(pin) if pin.head == head && pin.sha != head => DesiredHead {
             sha: pin.sha,
             head,
             pinned: true,
         },
-        _ => Want {
+        _ => DesiredHead {
             sha: head.clone(),
             head,
             pinned: false,
@@ -235,7 +235,7 @@ pub fn pin(stage: &Stage, sha: &Sha, head: &Sha) -> Result<()> {
         sha: sha.clone(),
         head: head.clone(),
     };
-    let text = serde_json::to_string(&pin).expect("a pin serialises");
+    let text = serde_json::to_string(&pin).expect("pin serialization failed");
     io("writing the pin", fs::write_atomic(&pin_file(stage), text))
 }
 
@@ -350,7 +350,7 @@ impl Ledger for Verdicts {
 
     fn record(&self, sha: &Sha, verdict: Verdict) -> Result<()> {
         let record = Record { verdict, at: now() };
-        let text = serde_json::to_string(&record).expect("a verdict serialises");
+        let text = serde_json::to_string(&record).expect("verdict serialization failed");
         io(
             "writing a verdict",
             fs::write_atomic(&self.dir.join(sha.as_str()), text),

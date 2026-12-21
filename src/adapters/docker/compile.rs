@@ -213,7 +213,7 @@ impl RuntimeCompiler for DockerCompiler {
             &names(release.routed()),
         ));
 
-        let mut contents = serde_json::to_string_pretty(&file).expect("JSON values serialise");
+        let mut contents = serde_json::to_string_pretty(&file).expect("JSON serialization failed");
         contents.push('\n');
         Ok(Emitted {
             files: vec![File {

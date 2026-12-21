@@ -42,7 +42,7 @@ fn relative(path: &Path) -> String {
 }
 
 #[test]
-fn the_core_names_no_tool() {
+fn core_has_no_adapter_tool_references() {
     for file in CORE {
         let text = read(&root().join(file)).to_lowercase();
         for tool in TOOLS {
@@ -56,7 +56,7 @@ fn the_core_names_no_tool() {
 }
 
 #[test]
-fn adapters_never_import_each_other_or_the_orchestration() {
+fn adapters_do_not_import_each_other_or_orchestration() {
     let adapters = root().join("src/adapters");
     for adapter in ["docker", "caddy"] {
         let other = if adapter == "docker" {
@@ -88,7 +88,7 @@ fn adapters_never_import_each_other_or_the_orchestration() {
 }
 
 #[test]
-fn only_the_composition_root_wires_adapters() {
+fn only_composition_root_wires_adapters() {
     let allowed = [root().join("src/host/mod.rs"), root().join("src/lib.rs")];
     for file in rust_files(&root().join("src")) {
         if file.starts_with(root().join("src/adapters")) || allowed.contains(&file) {
@@ -103,7 +103,7 @@ fn only_the_composition_root_wires_adapters() {
 }
 
 #[test]
-fn every_adapter_has_the_standard_layout() {
+fn adapters_follow_standard_file_layout() {
     let expected = [("docker", "runtime.rs"), ("caddy", "router.rs")];
     for (adapter, execution) in expected {
         let dir = root().join("src/adapters").join(adapter);
@@ -123,7 +123,7 @@ fn every_adapter_has_the_standard_layout() {
 }
 
 #[test]
-fn no_io_result_is_thrown_away() {
+fn fs_io_errors_are_not_discarded() {
     for file in rust_files(&root().join("src")) {
         for line in read(&file).lines() {
             assert!(

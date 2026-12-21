@@ -145,7 +145,7 @@ impl Default for Policy {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Seen {
+pub struct ObservedState {
     pub built: BTreeSet<Sha>,
     pub instances: BTreeMap<Sha, Instance>,
     pub routed: Option<Sha>,
@@ -153,7 +153,7 @@ pub struct Seen {
     pub in_place: InPlace,
 }
 
-impl Seen {
+impl ObservedState {
     pub fn verdict(&self, sha: &Sha) -> Option<Verdict> {
         self.verdicts.get(sha).copied()
     }

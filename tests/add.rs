@@ -56,7 +56,7 @@ fn file(target: &str, content: &str) -> Value {
 }
 
 #[test]
-fn every_built_in_item_parses_and_writes_a_compose_file() {
+fn built_in_items_parse_with_compose_and_no_flags() {
     assert_eq!(
         names(),
         ["static", "node", "python", "go", "rust", "worker"]
@@ -67,12 +67,12 @@ fn every_built_in_item_parses_and_writes_a_compose_file() {
             item.files.iter().any(|file| file.target == "compose.yaml"),
             "{name}"
         );
-        assert!(add::flags(&item).is_empty(), "{name} flags itself");
+        assert!(add::scan_flags(&item).is_empty(), "{name} flags itself");
     }
 }
 
 #[test]
-fn a_built_in_item_is_written_without_asking_and_again_is_kept() {
+fn built_in_item_writes_without_prompt_and_is_idempotent() {
     let dir = repo();
     let mut answer = Answer(None, vec![]);
     let (ok, reply) = add(&dir, asked("static"), &mut answer);
@@ -94,7 +94,7 @@ fn a_built_in_item_is_written_without_asking_and_again_is_kept() {
 }
 
 #[test]
-fn an_existing_file_with_other_content_is_never_overwritten() {
+fn existing_file_with_different_content_is_not_overwritten() {
     let dir = repo();
     fs::write(dir.join("Dockerfile"), "FROM mine").unwrap();
     let (ok, reply) = add(&dir, asked("go"), &mut Answer(None, vec![]));
@@ -113,7 +113,7 @@ fn an_existing_file_with_other_content_is_never_overwritten() {
 }
 
 #[test]
-fn an_outside_item_needs_a_yes_and_an_agent_is_pointed_at_dry_run() {
+fn external_item_requires_confirmation_and_suggests_dry_run() {
     let dir = repo();
     fs::write(
         dir.join("item.json"),
@@ -139,7 +139,7 @@ fn an_outside_item_needs_a_yes_and_an_agent_is_pointed_at_dry_run() {
 }
 
 #[test]
-fn dry_run_writes_nothing_and_shows_content_and_flags() {
+fn dry_run_skips_writes_and_reports_content_and_flags() {
     let dir = repo();
     let compose = "services:\n  a:\n    privileged: true\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n      - /etc:/etc\n      - ./data:/data\n";
     fs::write(
@@ -166,7 +166,7 @@ fn dry_run_writes_nothing_and_shows_content_and_flags() {
 }
 
 #[test]
-fn unsafe_targets_are_refused() {
+fn unsafe_target_paths_are_rejected() {
     for target in [
         "../x",
         "/etc/passwd",
@@ -185,7 +185,7 @@ fn unsafe_targets_are_refused() {
 }
 
 #[test]
-fn an_item_that_would_do_more_than_write_files_is_refused() {
+fn non_file_registry_items_are_rejected() {
     let mut with_deps: Value = serde_json::from_str(&item(json!([file("a", "")]))).unwrap();
     with_deps["dependencies"] = json!(["left-pad"]);
     assert!(
@@ -211,7 +211,7 @@ fn an_item_that_would_do_more_than_write_files_is_refused() {
 }
 
 #[test]
-fn a_namespace_comes_from_components_json() {
+fn namespaced_item_resolves_via_components_json() {
     let dir = repo();
     fs::create_dir_all(dir.join("r")).unwrap();
     fs::write(
@@ -249,7 +249,7 @@ fn a_namespace_comes_from_components_json() {
 }
 
 #[test]
-fn only_https_urls_are_fetched() {
+fn non_https_urls_are_rejected() {
     let dir = repo();
     let (ok, reply) = add(
         &dir,
@@ -261,7 +261,7 @@ fn only_https_urls_are_fetched() {
 }
 
 #[test]
-fn proxy_routes_the_one_service_with_a_port() {
+fn proxy_routes_single_exposed_service() {
     let dir = repo();
     let (ok, reply) = add(
         &dir,
@@ -296,14 +296,14 @@ fn proxy_routes_the_one_service_with_a_port() {
 }
 
 #[test]
-fn routed_services_reads_the_services_block() {
+fn routed_services_parses_services_block() {
     let compose = "name: x\nservices:\n  db:\n    image: postgres\n  web:\n    build: .\n    ports:\n      - \"80:80\"\n  api:\n    expose: [\"8080\"]\nvolumes:\n  data:\n    expose: wrong\n";
     assert_eq!(routed_services(compose), ["web", "api"]);
     assert!(routed_services("services:\n    worker:\n        build: .\n").is_empty());
 }
 
 #[test]
-fn domains_are_checked() {
+fn valid_domain_checks_format() {
     for good in [
         "example.com",
         "a-b.example.co",
@@ -328,7 +328,7 @@ fn domains_are_checked() {
 }
 
 #[test]
-fn the_stack_is_detected_from_its_marker_files() {
+fn detect_identifies_stack_from_marker_files() {
     let dir = repo();
     assert!(detect(&dir).is_empty());
     fs::write(
@@ -348,7 +348,7 @@ fn the_stack_is_detected_from_its_marker_files() {
 }
 
 #[test]
-fn init_fills_in_what_is_missing_and_asks_for_the_domain() {
+fn fill_missing_writes_missing_files_and_prompts_domain() {
     let dir = repo();
     fs::write(dir.join("go.mod"), "module x").unwrap();
     fs::write(dir.join("Dockerfile"), "FROM mine").unwrap();
@@ -392,7 +392,7 @@ fn init_fills_in_what_is_missing_and_asks_for_the_domain() {
 }
 
 #[test]
-fn init_without_a_known_stack_or_domain_only_hints() {
+fn fill_missing_emits_hints_when_stack_or_domain_missing() {
     let dir = repo();
     let filled = fill_missing(&dir, &mut || None);
     assert!(filled.steps.is_empty());
@@ -406,7 +406,7 @@ fn init_without_a_known_stack_or_domain_only_hints() {
 }
 
 #[test]
-fn dir_puts_the_files_in_the_folder_and_the_compose_file_at_the_root() {
+fn dir_places_app_files_in_subdir_and_compose_at_root() {
     let dir = repo();
     fs::create_dir_all(dir.join("site")).unwrap();
     let request = Request {
@@ -431,7 +431,7 @@ fn dir_puts_the_files_in_the_folder_and_the_compose_file_at_the_root() {
 }
 
 #[test]
-fn dir_must_be_a_folder_inside_the_repository() {
+fn dir_rejects_paths_outside_repo_and_proxy() {
     let dir = repo();
     for folder in ["../elsewhere", "missing", ".git"] {
         let request = Request {
@@ -454,7 +454,7 @@ fn dir_must_be_a_folder_inside_the_repository() {
 }
 
 #[test]
-fn rebase_moves_build_contexts_and_nothing_else() {
+fn rebase_rewrites_only_build_contexts() {
     let compose = "services:\n  web:\n    build: .\n    volumes:\n      - ./data:/data\n  api:\n    build:\n      context: \"./api/\"\n      dockerfile: Dockerfile\n  db:\n    image: postgres\n";
     assert_eq!(
         add::rebase(compose, "app"),
@@ -463,7 +463,7 @@ fn rebase_moves_build_contexts_and_nothing_else() {
 }
 
 #[test]
-fn an_outside_item_hint_keeps_the_dir() {
+fn external_item_hint_preserves_dir_flag() {
     let dir = repo();
     fs::create_dir_all(dir.join("app")).unwrap();
     fs::write(

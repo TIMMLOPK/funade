@@ -95,7 +95,7 @@ impl System for Fake {
     }
 }
 
-fn changes(reply: &funade::contract::Reply<funade::init::Initialised>) -> Vec<(&str, Change)> {
+fn changes(reply: &funade::contract::Reply<funade::init::InitResult>) -> Vec<(&str, Change)> {
     reply
         .body
         .steps
@@ -105,7 +105,7 @@ fn changes(reply: &funade::contract::Reply<funade::init::Initialised>) -> Vec<(&
 }
 
 #[test]
-fn a_fresh_server_gets_a_repository_a_config_the_proxy_and_a_running_daemon() {
+fn init_fresh_server_creates_all_resources() {
     let dir = folder();
     let setup = setup(&dir);
     let fake = Fake::new(&dir);
@@ -159,7 +159,7 @@ fn a_fresh_server_gets_a_repository_a_config_the_proxy_and_a_running_daemon() {
 }
 
 #[test]
-fn running_init_again_changes_nothing_and_leaves_the_daemon_running() {
+fn init_is_idempotent_on_existing_server() {
     let dir = folder();
     let setup = setup(&dir);
     let fake = Fake::new(&dir);
@@ -185,7 +185,7 @@ fn running_init_again_changes_nothing_and_leaves_the_daemon_running() {
 }
 
 #[test]
-fn a_new_binary_is_installed_and_the_daemon_restarted_on_it() {
+fn init_updates_binary_and_restarts_daemon() {
     let dir = folder();
     let setup = setup(&dir);
     let fake = Fake::new(&dir);
@@ -208,7 +208,7 @@ fn a_new_binary_is_installed_and_the_daemon_restarted_on_it() {
 }
 
 #[test]
-fn edits_to_the_proxy_caddyfile_are_kept() {
+fn init_preserves_existing_proxy_caddyfile() {
     let dir = folder();
     let setup = setup(&dir);
     let fake = Fake::new(&dir);
@@ -230,7 +230,7 @@ fn edits_to_the_proxy_caddyfile_are_kept() {
 }
 
 #[test]
-fn a_config_for_another_app_or_branch_is_refused_before_anything_is_written() {
+fn init_refuses_mismatched_app_or_branch() {
     let dir = folder();
     let first = setup(&dir);
     let fake = Fake::new(&dir);
@@ -257,7 +257,7 @@ fn a_config_for_another_app_or_branch_is_refused_before_anything_is_written() {
 }
 
 #[test]
-fn a_server_without_docker_is_told_what_to_install() {
+fn init_reports_missing_prerequisites() {
     let dir = folder();
     let setup = setup(&dir);
     let mut fake = Fake::new(&dir);
@@ -274,7 +274,7 @@ fn a_server_without_docker_is_told_what_to_install() {
 }
 
 #[test]
-fn an_app_name_that_cannot_name_containers_is_refused() {
+fn init_refuses_invalid_app_name() {
     let dir = folder();
     let setup = Setup {
         app: "My Shop".into(),
@@ -301,7 +301,7 @@ fn init_runs_without_a_config_file() {
 }
 
 #[test]
-fn the_sudo_user_owns_the_repo_and_root_never_does() {
+fn owner_from_sudo_ignores_root_and_invalid_values() {
     use funade::init::Owner;
     assert_eq!(
         Owner::from_sudo(Some("ec2-user"), Some("1000"), Some("1000")),
@@ -321,7 +321,7 @@ fn the_sudo_user_owns_the_repo_and_root_never_does() {
 }
 
 #[test]
-fn init_under_sudo_reports_the_repo_owner() {
+fn init_under_sudo_sets_repo_owner() {
     use std::os::unix::fs::MetadataExt;
     let dir = folder();
     let here = fs::metadata(&dir).unwrap();

@@ -43,7 +43,7 @@ cat "$FAKE/reply"
 exit "${FAKE_EXIT:-0}"
 "#;
 
-struct Bed {
+struct TestEnv {
     dir: PathBuf,
     repo: PathBuf,
 }
@@ -65,8 +65,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-impl Bed {
-    fn new() -> Bed {
+impl TestEnv {
+    fn new() -> TestEnv {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("remote-{}-{n}", std::process::id()));
@@ -78,9 +78,9 @@ impl Bed {
         write_program(&dir.join("bin/sudo"), SUDO);
         write_program(&dir.join("funade"), FUNADE);
         git(&repo, &["init", "--quiet", "--initial-branch=main"]);
-        let bed = Bed { dir, repo };
-        bed.reply(&json!({"ok": true, "live": null}));
-        bed
+        let env = TestEnv { dir, repo };
+        env.reply(&json!({"ok": true, "live": null}));
+        env
     }
 
     fn reply(&self, reply: &Value) {
@@ -133,8 +133,8 @@ impl Bed {
 }
 
 #[test]
-fn a_command_runs_on_the_server_named_by_the_flag_for_the_current_branch() {
-    let bed = Bed::new();
+fn server_flag_forwards_command_with_current_branch() {
+    let bed = TestEnv::new();
     let reply = json!({"ok": true, "live": "3f9a1c0", "next": []});
     bed.reply(&reply);
 
@@ -147,8 +147,8 @@ fn a_command_runs_on_the_server_named_by_the_flag_for_the_current_branch() {
 }
 
 #[test]
-fn the_server_reply_decides_the_exit_code() {
-    let bed = Bed::new();
+fn exit_code_matches_server_reply() {
+    let bed = TestEnv::new();
     bed.reply(&json!({"ok": false, "code": "health_failed"}));
 
     let (ok, got) = bed.funade(&["deploy", "--server", "h"], &[("FAKE_EXIT", "1")]);
@@ -158,8 +158,8 @@ fn the_server_reply_decides_the_exit_code() {
 }
 
 #[test]
-fn the_remembered_server_is_used_and_the_flag_and_variable_win_over_it() {
-    let bed = Bed::new();
+fn server_precedence_flag_over_env_over_git_config() {
+    let bed = TestEnv::new();
     git(&bed.repo, &["config", "funade.server", "deploy@remembered"]);
 
     bed.funade(&["logs", "--errors", "web"], &[]);
@@ -180,8 +180,8 @@ fn the_remembered_server_is_used_and_the_flag_and_variable_win_over_it() {
 }
 
 #[test]
-fn a_named_stage_is_passed_instead_of_the_branch() {
-    let bed = Bed::new();
+fn explicit_stage_overrides_branch() {
+    let bed = TestEnv::new();
 
     bed.funade(
         &["rollback", "3f9a", "--stage", "staging", "--server", "h"],
@@ -192,8 +192,8 @@ fn a_named_stage_is_passed_instead_of_the_branch() {
 }
 
 #[test]
-fn arguments_reach_the_server_word_for_word_and_are_never_run_by_its_shell() {
-    let bed = Bed::new();
+fn forwarded_args_are_shell_quoted() {
+    let bed = TestEnv::new();
     let nasty = "it's $(touch pwned) `touch pwned2`; touch pwned3";
 
     bed.funade(&["logs", "--server", "h", "--", nasty], &[]);
@@ -205,8 +205,8 @@ fn arguments_reach_the_server_word_for_word_and_are_never_run_by_its_shell() {
 }
 
 #[test]
-fn an_address_that_ssh_could_read_as_an_option_is_refused_before_ssh_runs() {
-    let bed = Bed::new();
+fn invalid_or_option_like_server_addresses_are_rejected() {
+    let bed = TestEnv::new();
     for server in [
         "-oProxyCommand=touch pwned",
         "root@-oProxyCommand=x",
@@ -232,8 +232,8 @@ fn an_address_that_ssh_could_read_as_an_option_is_refused_before_ssh_runs() {
 }
 
 #[test]
-fn ssh_never_prompts_and_never_skips_the_host_key_check() {
-    let bed = Bed::new();
+fn ssh_uses_batch_mode_and_preserves_host_key_check() {
+    let bed = TestEnv::new();
 
     bed.funade(&["status", "--server", "h"], &[]);
 
@@ -244,8 +244,8 @@ fn ssh_never_prompts_and_never_skips_the_host_key_check() {
 }
 
 #[test]
-fn an_unknown_host_key_stops_and_says_how_a_person_checks_it() {
-    let bed = Bed::new();
+fn unknown_host_key_returns_unavailable_with_ssh_hint() {
+    let bed = TestEnv::new();
 
     let (ok, got) = bed.funade(
         &["status", "--server", "root@h"],
@@ -259,8 +259,8 @@ fn an_unknown_host_key_stops_and_says_how_a_person_checks_it() {
 }
 
 #[test]
-fn a_refused_key_says_how_to_log_in_with_the_right_one() {
-    let bed = Bed::new();
+fn refused_ssh_key_returns_key_hints() {
+    let bed = TestEnv::new();
 
     let (ok, got) = bed.funade(
         &["status", "--server", "ec2-user@h"],
@@ -280,8 +280,8 @@ fn a_refused_key_says_how_to_log_in_with_the_right_one() {
 }
 
 #[test]
-fn a_changed_host_key_is_treated_as_a_possible_attack() {
-    let bed = Bed::new();
+fn changed_host_key_warns_and_suggests_keygen_remove() {
+    let bed = TestEnv::new();
 
     let (_, got) = bed.funade(
         &["status", "--server", "ssh://root@h:2222"],
@@ -296,8 +296,8 @@ fn a_changed_host_key_is_treated_as_a_possible_attack() {
 }
 
 #[test]
-fn sudo_that_wants_a_password_is_refused_not_answered() {
-    let bed = Bed::new();
+fn sudo_password_prompt_is_refused() {
+    let bed = TestEnv::new();
 
     let (ok, got) = bed.funade(
         &["status", "--server", "deploy@h"],
@@ -310,8 +310,8 @@ fn sudo_that_wants_a_password_is_refused_not_answered() {
 }
 
 #[test]
-fn no_server_and_no_config_says_how_to_name_one() {
-    let bed = Bed::new();
+fn missing_server_and_config_returns_not_configured() {
+    let bed = TestEnv::new();
 
     let (ok, got) = bed.funade(&["status"], &[]);
 
@@ -326,8 +326,8 @@ fn no_server_and_no_config_says_how_to_name_one() {
 }
 
 #[test]
-fn the_daemon_is_refused_from_another_machine() {
-    let bed = Bed::new();
+fn daemon_command_is_refused_remotely() {
+    let bed = TestEnv::new();
 
     let (ok, got) = bed.funade(&["daemon", "--server", "h"], &[]);
 
@@ -355,8 +355,8 @@ fn init_reply_for(stage: &str, branch: &str) -> Value {
 }
 
 #[test]
-fn init_sets_up_the_server_then_remembers_it_and_adds_the_git_remote() {
-    let bed = Bed::new();
+fn init_saves_server_and_adds_git_remote() {
+    let bed = TestEnv::new();
     bed.reply(&init_reply());
 
     let (ok, got) = bed.funade(&["init", "shop", "--server", "deploy@203.0.113.7"], &[]);
@@ -401,8 +401,8 @@ fn init_sets_up_the_server_then_remembers_it_and_adds_the_git_remote() {
 }
 
 #[test]
-fn init_takes_a_stage_named_remote_when_funade_points_elsewhere() {
-    let bed = Bed::new();
+fn init_uses_stage_remote_when_funade_remote_exists() {
+    let bed = TestEnv::new();
     bed.reply(&init_reply());
     git(
         &bed.repo,
@@ -424,8 +424,8 @@ fn init_takes_a_stage_named_remote_when_funade_points_elsewhere() {
 }
 
 #[test]
-fn init_leaves_remotes_that_point_elsewhere_and_says_how_to_change_them() {
-    let bed = Bed::new();
+fn init_keeps_conflicting_remotes_and_hints_set_url() {
+    let bed = TestEnv::new();
     bed.reply(&init_reply());
     git(&bed.repo, &["remote", "add", "funade", "a@x:/r.git"]);
     git(&bed.repo, &["remote", "add", "funade-prod", "b@y:/r.git"]);
@@ -444,8 +444,8 @@ fn init_leaves_remotes_that_point_elsewhere_and_says_how_to_change_them() {
 }
 
 #[test]
-fn init_installs_funade_on_a_server_that_lacks_it() {
-    let bed = Bed::new();
+fn init_installs_missing_binary_on_server() {
+    let bed = TestEnv::new();
     bed.reply(&init_reply());
     fs::rename(bed.dir.join("funade"), bed.dir.join("funade.later")).unwrap();
     let curl = r#"#!/bin/sh
@@ -463,8 +463,8 @@ echo 'mv "$FAKE/funade.later" "$FAKE/funade"' > "$out"
 }
 
 #[test]
-fn a_failed_install_is_reported_and_nothing_is_remembered() {
-    let bed = Bed::new();
+fn failed_remote_install_saves_nothing() {
+    let bed = TestEnv::new();
     fs::remove_file(bed.dir.join("funade")).unwrap();
     write_program(
         &bed.dir.join("bin/curl"),
@@ -496,8 +496,8 @@ fn a_failed_install_is_reported_and_nothing_is_remembered() {
 }
 
 #[test]
-fn init_outside_a_git_repository_is_refused_before_ssh_runs() {
-    let bed = Bed::new();
+fn init_outside_git_repo_is_refused() {
+    let bed = TestEnv::new();
     fs::remove_dir_all(bed.repo.join(".git")).unwrap();
 
     let (ok, got) = bed.funade(&["init", "shop", "--server", "root@h"], &[]);
@@ -508,7 +508,7 @@ fn init_outside_a_git_repository_is_refused_before_ssh_runs() {
 }
 
 #[test]
-fn every_command_survives_the_trip_to_the_server() {
+fn forwarded_args_round_trip_all_commands() {
     for line in [
         "funade status",
         "funade plan --stage staging",
@@ -529,13 +529,13 @@ fn every_command_survives_the_trip_to_the_server() {
 }
 
 #[test]
-fn quoting_keeps_every_word_whole() {
+fn quote_escapes_single_quotes() {
     assert_eq!(quote("plain"), "'plain'");
     assert_eq!(quote("it's"), r"'it'\''s'");
 }
 
 #[test]
-fn ssh_addresses_become_git_urls() {
+fn server_git_url_formats_scp_and_ssh_urls() {
     let scp = Server::parse("deploy@203.0.113.7").unwrap();
     assert_eq!(
         scp.git_url("/srv/git/a.git"),
@@ -550,8 +550,8 @@ fn ssh_addresses_become_git_urls() {
 }
 
 #[test]
-fn an_init_reply_without_a_repository_remembers_nothing() {
-    let bed = Bed::new();
+fn init_reply_missing_repo_saves_nothing() {
+    let bed = TestEnv::new();
 
     let (ok, got) = bed.funade(&["init", "shop", "--server", "root@h"], &[]);
 
@@ -561,20 +561,20 @@ fn an_init_reply_without_a_repository_remembers_nothing() {
     assert!(remotes.is_empty(), "{remotes}");
 }
 
-fn on_branch(bed: &Bed, branch: &str) {
+fn on_branch(bed: &TestEnv, branch: &str) {
     git(
         &bed.repo,
         &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
     );
 }
 
-fn ssh_calls(bed: &Bed) -> usize {
+fn ssh_calls(bed: &TestEnv) -> usize {
     bed.read("ssh.log").unwrap_or_default().lines().count()
 }
 
 #[test]
-fn each_stage_reaches_its_own_server_and_follows_the_branch_checked_out() {
-    let bed = Bed::new();
+fn stages_route_to_their_servers_by_checked_out_branch() {
+    let bed = TestEnv::new();
     bed.reply(&init_reply_for("prod", "main"));
     bed.funade(&["init", "shop", "--server", "root@prod-host"], &[]);
     bed.reply(&init_reply_for("staging", "develop"));
@@ -625,8 +625,8 @@ fn each_stage_reaches_its_own_server_and_follows_the_branch_checked_out() {
 }
 
 #[test]
-fn a_branch_no_stage_follows_is_refused_instead_of_guessing_a_server() {
-    let bed = Bed::new();
+fn unmapped_branch_with_multiple_stages_is_refused() {
+    let bed = TestEnv::new();
     git(&bed.repo, &["config", "funade.prod.server", "root@a"]);
     git(&bed.repo, &["config", "funade.prod.branch", "main"]);
     git(&bed.repo, &["config", "funade.staging.server", "root@b"]);
@@ -659,8 +659,8 @@ fn a_branch_no_stage_follows_is_refused_instead_of_guessing_a_server() {
 }
 
 #[test]
-fn one_remembered_stage_serves_every_branch() {
-    let bed = Bed::new();
+fn single_saved_stage_handles_any_branch() {
+    let bed = TestEnv::new();
     git(&bed.repo, &["config", "funade.prod.server", "root@a"]);
     git(&bed.repo, &["config", "funade.prod.branch", "main"]);
     on_branch(&bed, "feature-x");
@@ -672,8 +672,8 @@ fn one_remembered_stage_serves_every_branch() {
 }
 
 #[test]
-fn the_server_for_every_stage_covers_a_stage_with_none_of_its_own() {
-    let bed = Bed::new();
+fn default_server_covers_stages_without_own_server() {
+    let bed = TestEnv::new();
     git(&bed.repo, &["config", "funade.server", "root@every"]);
     git(&bed.repo, &["config", "funade.prod.server", "root@a"]);
 
@@ -685,8 +685,8 @@ fn the_server_for_every_stage_covers_a_stage_with_none_of_its_own() {
 }
 
 #[test]
-fn an_unknown_stage_with_no_server_says_how_to_set_one_up_for_it() {
-    let bed = Bed::new();
+fn unknown_stage_returns_not_configured_with_init_hint() {
+    let bed = TestEnv::new();
     git(&bed.repo, &["config", "funade.prod.server", "root@a"]);
 
     let (ok, got) = bed.funade(&["status", "--stage", "qa"], &[]);
@@ -698,7 +698,7 @@ fn an_unknown_stage_with_no_server_says_how_to_set_one_up_for_it() {
     cli::parse(cmd).unwrap();
 }
 
-fn remember(bed: &Bed, stage: &str, server: &str, branch: &str) {
+fn remember(bed: &TestEnv, stage: &str, server: &str, branch: &str) {
     git(
         &bed.repo,
         &["config", &format!("funade.{stage}.server"), server],
@@ -710,8 +710,8 @@ fn remember(bed: &Bed, stage: &str, server: &str, branch: &str) {
 }
 
 #[test]
-fn servers_lists_each_stage_with_how_ssh_reaches_it() {
-    let bed = Bed::new();
+fn servers_lists_stages_and_ssh_resolution() {
+    let bed = TestEnv::new();
     on_branch(&bed, "develop");
     remember(&bed, "prod", "ec2-user@h1", "main");
     remember(&bed, "staging", "root@h2", "develop");
@@ -734,8 +734,8 @@ fn servers_lists_each_stage_with_how_ssh_reaches_it() {
 }
 
 #[test]
-fn servers_fails_when_a_login_fails_and_says_how_to_fix_it() {
-    let bed = Bed::new();
+fn servers_reports_failed_login_and_fix_hint() {
+    let bed = TestEnv::new();
     remember(&bed, "prod", "ec2-user@h1", "main");
     remember(&bed, "staging", "root@h2", "develop");
 
@@ -760,8 +760,8 @@ fn servers_fails_when_a_login_fails_and_says_how_to_fix_it() {
 }
 
 #[test]
-fn servers_shows_the_server_for_every_stage_and_one_stage_on_request() {
-    let bed = Bed::new();
+fn servers_includes_default_server_and_filters_by_stage() {
+    let bed = TestEnv::new();
     remember(&bed, "prod", "ec2-user@h1", "main");
     git(&bed.repo, &["config", "funade.server", "root@h3"]);
 
@@ -777,8 +777,8 @@ fn servers_shows_the_server_for_every_stage_and_one_stage_on_request() {
 }
 
 #[test]
-fn servers_with_nothing_remembered_says_how_to_set_one_up() {
-    let bed = Bed::new();
+fn servers_without_saved_servers_returns_not_configured() {
+    let bed = TestEnv::new();
 
     let (ok, got) = bed.funade(&["servers"], &[]);
 
@@ -792,8 +792,8 @@ fn servers_with_nothing_remembered_says_how_to_set_one_up() {
 }
 
 #[test]
-fn servers_never_runs_on_a_server_named_by_the_flag() {
-    let bed = Bed::new();
+fn servers_rejects_server_flag() {
+    let bed = TestEnv::new();
 
     let (ok, got) = bed.funade(&["servers", "--server", "root@h"], &[]);
 

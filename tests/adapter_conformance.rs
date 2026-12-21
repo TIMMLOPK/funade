@@ -17,7 +17,7 @@ use funade::release::{
     CompileError, Emitted, Endpoint, File, Release, RouterCompiler, RuntimeCompiler, ServiceFact,
     Target,
 };
-use funade::sim::{Behaviour, Sim};
+use funade::sim::{Behavior, Sim};
 use funade::store::{Checkout, Compiler, Layout, ReleaseStore, SavedLogs};
 
 fn scratch(name: &str) -> PathBuf {
@@ -41,12 +41,12 @@ impl RouterBed for SimRouter {
 
     fn refuse_configs(&self, refuse: bool) {
         for sha in &self.refused {
-            let behaviour = if refuse {
-                Behaviour::RouteFails
+            let behavior = if refuse {
+                Behavior::RouteFails
             } else {
-                Behaviour::Healthy
+                Behavior::Healthy
             };
-            self.sim.script(sha, behaviour);
+            self.sim.script(sha, behavior);
         }
     }
 
@@ -60,7 +60,7 @@ impl RouterBed for SimRouter {
 }
 
 #[test]
-fn the_simulated_router_meets_the_router_contract() {
+fn sim_router_conformance() {
     let (a, b) = (sha("a"), sha("b"));
     let bed = SimRouter {
         sim: Sim::new(),
@@ -169,7 +169,7 @@ fn set_executable(path: &Path) {
 }
 
 #[test]
-fn the_caddy_router_meets_the_router_contract() {
+fn caddy_router_conformance() {
     let (a, b) = (sha("a"), sha("b"));
     let bed = CaddyBed::new("caddy-router", &[&a, &b]);
     router_contract(&bed, &a, &b);
@@ -188,7 +188,7 @@ fn the_caddy_router_meets_the_router_contract() {
 }
 
 #[test]
-fn a_release_without_a_caddyfile_routes_to_an_empty_site() {
+fn caddy_routes_release_without_caddyfile_to_empty_site() {
     let a = sha("a");
     let bed = CaddyBed::new("caddy-empty", &[]);
     fs::create_dir_all(bed.dir.join("releases/a")).unwrap();
@@ -198,7 +198,7 @@ fn a_release_without_a_caddyfile_routes_to_an_empty_site() {
 }
 
 #[test]
-fn caddy_validates_a_release_at_build_time() {
+fn caddy_validates_release_at_build_time() {
     let a = sha("a");
     let bed = CaddyBed::new("caddy-validate", &[&a]);
     let validator = CaddyValidator::new(CaddyBed::config(&bed.dir));
@@ -232,13 +232,13 @@ fn caddy_validates_a_release_at_build_time() {
 }
 
 #[test]
-fn saved_logs_meet_the_log_archive_contract() {
+fn saved_logs_conformance() {
     let archive = SavedLogs::new(Layout::new(scratch("saved-logs")));
     log_archive_contract(&archive, &sha("a"));
 }
 
 #[test]
-fn the_simulated_runtime_meets_the_runtime_contract() {
+fn sim_runtime_conformance() {
     let sim = Sim::new();
     let a = sha("a");
     sim.build(&a).unwrap();
@@ -374,7 +374,7 @@ impl Builder for ScriptedBuilder {
 }
 
 #[test]
-fn the_release_store_builds_compiles_and_keeps_build_logs() {
+fn release_store_builds_compiles_and_stores_logs() {
     let root = scratch("store");
     let plan = Rc::new(Plan::default());
     plan.routed.borrow_mut().insert("web".into());

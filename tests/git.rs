@@ -53,7 +53,7 @@ fn stage(dir: &Path, repo: PathBuf, remote: Option<&str>) -> Stage {
 }
 
 #[test]
-fn stage_wants_the_head_of_its_branch_as_soon_as_it_is_pushed() {
+fn want_tracks_pushed_branch_head() {
     let dir = folder();
     let first = repository(&dir.join("repo"));
     let stage = stage(&dir, dir.join("repo"), None);
@@ -65,7 +65,7 @@ fn stage_wants_the_head_of_its_branch_as_soon_as_it_is_pushed() {
 }
 
 #[test]
-fn fetching_follows_a_remote_without_touching_the_repositorys_branches() {
+fn fetch_tracks_remote_without_modifying_local_branches() {
     let dir = folder();
     let origin = dir.join("origin");
     let first = repository(&origin);
@@ -93,7 +93,7 @@ fn fetching_follows_a_remote_without_touching_the_repositorys_branches() {
 }
 
 #[test]
-fn unreachable_remote_is_unavailable_and_the_last_head_still_stands() {
+fn unreachable_remote_returns_unavailable_and_preserves_head() {
     let dir = folder();
     let origin = dir.join("origin");
     let first = repository(&origin);
@@ -112,7 +112,7 @@ fn unreachable_remote_is_unavailable_and_the_last_head_still_stands() {
 }
 
 #[test]
-fn pin_holds_until_the_branch_head_moves() {
+fn pin_persists_until_branch_head_advances() {
     let dir = folder();
     let first = repository(&dir.join("repo"));
     let stage = stage(&dir, dir.join("repo"), None);
@@ -128,7 +128,7 @@ fn pin_holds_until_the_branch_head_moves() {
 }
 
 #[test]
-fn stage_is_held_by_one_holder_at_a_time() {
+fn stage_lock_is_exclusive() {
     let dir = folder();
     repository(&dir.join("repo"));
     let stage = stage(&dir, dir.join("repo"), None);

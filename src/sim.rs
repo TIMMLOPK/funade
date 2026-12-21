@@ -14,7 +14,7 @@ const BUILD: &str = "build";
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Behaviour {
+pub enum Behavior {
     Healthy,
     NeverHealthy,
     Exits,
@@ -36,7 +36,7 @@ pub struct Applied {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct World {
     pub now: Time,
-    pub behaviours: BTreeMap<Sha, Behaviour>,
+    pub behaviors: BTreeMap<Sha, Behavior>,
     pub built: BTreeSet<Sha>,
     pub instances: BTreeMap<Sha, Instance>,
     pub routed: Option<Sha>,
@@ -56,15 +56,15 @@ pub struct World {
 }
 
 impl World {
-    fn behaviour(&self, sha: &Sha) -> Behaviour {
-        self.behaviours
+    fn behavior(&self, sha: &Sha) -> Behavior {
+        self.behaviors
             .get(sha)
             .copied()
-            .unwrap_or(Behaviour::Healthy)
+            .unwrap_or(Behavior::Healthy)
     }
 
     fn state(&self, sha: &Sha, instance: &Instance, now: Time) -> RunState {
-        let exits = self.behaviour(sha) == Behaviour::Exits && age(instance, now) >= BOOT;
+        let exits = self.behavior(sha) == Behavior::Exits && age(instance, now) >= BOOT;
         if exits {
             RunState::Exited
         } else {
@@ -80,9 +80,9 @@ impl World {
         if age < BOOT {
             return Health::Unknown;
         }
-        match self.behaviour(sha) {
-            Behaviour::NeverHealthy => Health::Failing,
-            Behaviour::BreaksAfter(limit) if age >= limit => Health::Failing,
+        match self.behavior(sha) {
+            Behavior::NeverHealthy => Health::Failing,
+            Behavior::BreaksAfter(limit) if age >= limit => Health::Failing,
             _ => Health::Passing,
         }
     }
@@ -116,7 +116,7 @@ impl Sim {
     pub fn new() -> Self {
         Sim(Rc::new(RefCell::new(World {
             now: Time(1_800_000_000),
-            behaviours: BTreeMap::new(),
+            behaviors: BTreeMap::new(),
             built: BTreeSet::new(),
             instances: BTreeMap::new(),
             routed: None,
@@ -142,8 +142,8 @@ impl Sim {
         self.0.borrow_mut()
     }
 
-    pub fn script(&self, sha: &Sha, behaviour: Behaviour) {
-        self.world().behaviours.insert(sha.clone(), behaviour);
+    pub fn script(&self, sha: &Sha, behavior: Behavior) {
+        self.world().behaviors.insert(sha.clone(), behavior);
     }
 
     pub fn ports(&self) -> Ports {
@@ -167,7 +167,7 @@ impl Releases for Sim {
     fn build(&self, sha: &Sha) -> Result<()> {
         let mut world = self.world();
         world.up()?;
-        if world.behaviour(sha) == Behaviour::BuildFails {
+        if world.behavior(sha) == Behavior::BuildFails {
             world.print(sha, BUILD, &["error: `npm run build` exited with status 1"]);
             return Err(PortError::Failed("the build exited with status 1".into()));
         }
@@ -203,7 +203,7 @@ impl Runtime for Sim {
         if world.in_place_only.contains(sha) {
             return Ok(());
         }
-        if world.behaviour(sha) == Behaviour::StartFails {
+        if world.behavior(sha) == Behavior::StartFails {
             return Err(PortError::Failed(
                 "the container could not be created".into(),
             ));
@@ -213,9 +213,9 @@ impl Runtime for Sim {
             state: RunState::Running,
             health: Health::Unknown,
         };
-        let lines: &[&str] = match world.behaviour(sha) {
-            Behaviour::Exits => &["starting", "fatal: the port is already in use"],
-            Behaviour::NeverHealthy => &["starting", "error: GET /healthz answered 500"],
+        let lines: &[&str] = match world.behavior(sha) {
+            Behavior::Exits => &["starting", "fatal: the port is already in use"],
+            Behavior::NeverHealthy => &["starting", "error: GET /healthz answered 500"],
             _ => &["starting", "listening on :3000"],
         };
         world.print(sha, "web", lines);
@@ -252,14 +252,14 @@ impl Runtime for Sim {
         world.up()?;
         if jobs == Jobs::Run {
             world.jobs_run.push(sha.clone());
-            let lines: &[&str] = match world.behaviour(sha) {
-                Behaviour::JobFails => &["error: the column `email` already exists"],
+            let lines: &[&str] = match world.behavior(sha) {
+                Behavior::JobFails => &["error: the column `email` already exists"],
                 _ => &["migrated"],
             };
             world.print(sha, "migrate", lines);
         }
-        let lines: &[&str] = match world.behaviour(sha) {
-            Behaviour::WorkerCrashes => &["starting", "panic: QUEUE_URL is not set"],
+        let lines: &[&str] = match world.behavior(sha) {
+            Behavior::WorkerCrashes => &["starting", "panic: QUEUE_URL is not set"],
             _ => &["starting", "waiting for work"],
         };
         world.print(sha, "worker", lines);
@@ -277,11 +277,11 @@ impl Runtime for Sim {
             return Ok(InPlace::default());
         };
         let age = Duration::from_secs(now.0.saturating_sub(applied.started.0));
-        let behaviour = world.behaviour(&applied.by);
-        let crashed = behaviour == Behaviour::WorkerCrashes && age >= BOOT;
+        let behavior = world.behavior(&applied.by);
+        let crashed = behavior == Behavior::WorkerCrashes && age >= BOOT;
         let health = if crashed || world.in_place_down {
             Health::Failing
-        } else if age < BOOT || behaviour == Behaviour::WorkerHangs {
+        } else if age < BOOT || behavior == Behavior::WorkerHangs {
             Health::Unknown
         } else {
             Health::Passing
@@ -295,7 +295,7 @@ impl Runtime for Sim {
             jobs: match world.jobs_run.last() {
                 None => BTreeMap::new(),
                 Some(last) => {
-                    let state = if world.behaviour(last) == Behaviour::JobFails {
+                    let state = if world.behavior(last) == Behavior::JobFails {
                         JobState::Failed
                     } else {
                         JobState::Done
@@ -337,7 +337,7 @@ impl Router for Sim {
         if world.router_down {
             return Err(PortError::Unavailable("the proxy is down".into()));
         }
-        if world.behaviour(to) == Behaviour::RouteFails {
+        if world.behavior(to) == Behavior::RouteFails {
             return Err(PortError::Failed("the proxy refused the new config".into()));
         }
         world.routed = Some(to.clone());

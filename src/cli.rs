@@ -103,7 +103,7 @@ pub enum Command {
         folder: Option<String>,
         #[arg(
             long,
-            help = "Write an item that is not built in without asking; only once a person has read it"
+            help = "Write a non-built-in item without prompting; only use after reviewing the files"
         )]
         yes: bool,
         #[arg(

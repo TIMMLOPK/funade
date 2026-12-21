@@ -48,7 +48,7 @@ fn read_folder(root: &Path) -> BTreeMap<String, String> {
 }
 
 #[test]
-fn every_case_compiles_to_its_expected_folder() {
+fn golden_cases_match_expected_output() {
     let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     let mut cases: Vec<_> = fs::read_dir(&golden)
         .unwrap()
@@ -120,7 +120,7 @@ fn app() -> Value {
 }
 
 #[test]
-fn routing_to_a_service_that_cannot_take_traffic_is_refused() {
+fn routing_to_unroutable_service_is_refused() {
     let route = |service: &str| compile_with(app(), &format!("import funade/{service}.caddy"));
     assert_eq!(route("web"), Ok(()));
     assert_eq!(
@@ -135,7 +135,7 @@ fn routing_to_a_service_that_cannot_take_traffic_is_refused() {
 }
 
 #[test]
-fn service_that_others_wait_on_to_finish_is_a_job() {
+fn dependency_with_completed_condition_is_classified_as_job() {
     let mut compose = app();
     compose["services"]["migrate"] = json!({"image": "busybox", "expose": ["80"]});
     compose["services"]["web"]["depends_on"] = json!({"migrate": {"condition": "service_completed_successfully"}, "db": {"condition": "service_started"}});
@@ -161,13 +161,13 @@ fn service_that_others_wait_on_to_finish_is_a_job() {
 }
 
 #[test]
-fn imports_that_are_not_funade_snippets_are_ignored() {
+fn non_funade_caddy_imports_are_ignored() {
     let caddyfile = "import sites/*.caddy\n# import funade/api.caddy\nimport funade/web.caddy\n";
     assert_eq!(compile_with(app(), caddyfile), Ok(()));
 }
 
 #[test]
-fn user_networks_pass_through_and_only_routed_services_join_the_edge() {
+fn user_networks_preserved_and_only_routed_services_join_edge() {
     let mut compose = app();
     compose["networks"] = json!({
         "default": {"name": "shop-prod_default"},
@@ -196,7 +196,7 @@ fn user_networks_pass_through_and_only_routed_services_join_the_edge() {
 }
 
 #[test]
-fn a_routed_service_without_networks_keeps_the_default_network() {
+fn routed_service_without_networks_keeps_default_network() {
     let compiled = compile_source(&app(), Some("import funade/web.caddy")).unwrap();
     let web = &compose_file(&compiled)["services"]["web"];
     assert_eq!(
@@ -215,7 +215,7 @@ fn a_routed_service_without_networks_keeps_the_default_network() {
 }
 
 #[test]
-fn volume_definitions_and_replicas_pass_through() {
+fn volume_definitions_and_replicas_preserved() {
     let mut compose = app();
     compose["volumes"] = json!({"data": {
         "name": "shop-prod_data",
@@ -237,7 +237,7 @@ fn volume_definitions_and_replicas_pass_through() {
 }
 
 #[test]
-fn a_service_that_sets_its_network_mode_cannot_take_traffic() {
+fn service_with_network_mode_cannot_be_routed() {
     let mut compose = app();
     compose["services"]["web"]["network_mode"] = json!("host");
     assert!(matches!(
@@ -248,7 +248,7 @@ fn a_service_that_sets_its_network_mode_cannot_take_traffic() {
 }
 
 #[test]
-fn a_network_that_clashes_with_the_edge_is_refused() {
+fn network_clashing_with_edge_is_refused() {
     let mut compose = app();
     compose["networks"] = json!({"funade-edge": {}});
     let error = compile_with(compose, "import funade/web.caddy").unwrap_err();
@@ -256,7 +256,7 @@ fn a_network_that_clashes_with_the_edge_is_refused() {
 }
 
 #[test]
-fn unsupported_top_level_keys_are_refused() {
+fn unsupported_top_level_compose_keys_are_refused() {
     let mut compose = app();
     compose["jobs"] = json!({"nightly": {"image": "busybox", "triggers": []}});
     let error = compile_with(compose, "import funade/web.caddy").unwrap_err();
@@ -264,7 +264,7 @@ fn unsupported_top_level_keys_are_refused() {
 }
 
 #[test]
-fn an_app_where_nothing_takes_traffic_runs_every_service_in_place() {
+fn unrouted_app_runs_all_services_in_place() {
     for caddyfile in [Some("# no imports"), None] {
         let compiled = compile_source(&app(), caddyfile).unwrap();
         assert_eq!(compiled.release.routed().count(), 0);
@@ -284,7 +284,7 @@ fn an_app_where_nothing_takes_traffic_runs_every_service_in_place() {
 }
 
 #[test]
-fn in_place_service_that_depends_on_a_routed_one_is_refused() {
+fn in_place_service_depending_on_routed_service_is_refused() {
     let mut compose = app();
     compose["services"]["worker"]["depends_on"] = json!({"web": {"condition": "service_started"}});
     let error = compile_with(compose, "import funade/web.caddy").unwrap_err();

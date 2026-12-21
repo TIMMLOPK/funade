@@ -6,32 +6,32 @@ pub fn render(command: &Command, json: &str) -> String {
     let Ok(Value::Object(reply)) = serde_json::from_str::<Value>(json) else {
         return json.to_owned();
     };
-    let mut out = if reply.get("ok") == Some(&Value::Bool(false)) {
-        failure(&reply)
+    let mut lines = if reply.get("ok") == Some(&Value::Bool(false)) {
+        render_failure(&reply)
     } else {
         match command {
-            Command::Deploy => deployed(&reply, false),
-            Command::Rollback { .. } => deployed(&reply, true),
-            Command::Status => status(&reply),
-            Command::Logs { .. } => logs(&reply),
-            Command::Init { .. } => init(&reply),
-            Command::Add { .. } => added(&reply),
+            Command::Deploy => render_deploy(&reply, false),
+            Command::Rollback { .. } => render_deploy(&reply, true),
+            Command::Status => render_status(&reply),
+            Command::Logs { .. } => render_logs(&reply),
+            Command::Init { .. } => render_init(&reply),
+            Command::Add { .. } => render_add(&reply),
             _ => return json.to_owned(),
         }
     };
-    out.extend(next(&reply));
-    out.join("\n")
+    lines.extend(render_hints(&reply));
+    lines.join("\n")
 }
 
-fn text<'a>(reply: &'a Map<String, Value>, field: &str) -> Option<&'a str> {
+fn str_field<'a>(reply: &'a Map<String, Value>, field: &str) -> Option<&'a str> {
     reply.get(field).and_then(Value::as_str)
 }
 
-fn short(sha: &str) -> String {
+fn short_sha(sha: &str) -> String {
     sha.trim_end_matches('…').chars().take(7).collect()
 }
 
-fn sentence(text: &str) -> String {
+fn capitalize_sentence(text: &str) -> String {
     let text = text.trim();
     let mut chars = text.chars();
     let Some(first) = chars.next() else {
@@ -44,7 +44,7 @@ fn sentence(text: &str) -> String {
     out
 }
 
-fn table(rows: &[Vec<String>]) -> Vec<String> {
+fn render_table(rows: &[Vec<String>]) -> Vec<String> {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let widths: Vec<usize> = (0..columns)
         .map(|i| {
@@ -67,7 +67,7 @@ fn table(rows: &[Vec<String>]) -> Vec<String> {
         .collect()
 }
 
-fn next(reply: &Map<String, Value>) -> Vec<String> {
+fn render_hints(reply: &Map<String, Value>) -> Vec<String> {
     let hints = reply
         .get("next")
         .and_then(Value::as_array)
@@ -76,109 +76,108 @@ fn next(reply: &Map<String, Value>) -> Vec<String> {
     if hints.is_empty() {
         return vec![];
     }
-    let mut out = vec![String::new(), "Try next:".to_owned()];
+    let mut lines = vec![String::new(), "Next:".to_owned()];
     for hint in &hints {
         let Some(cmd) = hint.get("cmd").and_then(Value::as_str) else {
             continue;
         };
-        out.push(format!("  {cmd}"));
+        lines.push(format!("  {cmd}"));
         if let Some(reason) = hint.get("reason").and_then(Value::as_str) {
-            out.push(format!("    {}", sentence(reason)));
+            lines.push(format!("    {}", capitalize_sentence(reason)));
         }
     }
-    out
+    lines
 }
 
-fn failure(reply: &Map<String, Value>) -> Vec<String> {
-    let code = text(reply, "code").unwrap_or("");
-    let sha = text(reply, "sha").map(short);
-    let release = sha.clone().unwrap_or_else(|| "The new version".into());
-    let detail = sentence(text(reply, "detail").unwrap_or(""));
+fn render_failure(reply: &Map<String, Value>) -> Vec<String> {
+    let code = str_field(reply, "code").unwrap_or("");
+    let sha = str_field(reply, "sha").map(short_sha);
+    let release = sha.clone().unwrap_or_else(|| "The release".into());
+    let detail = capitalize_sentence(str_field(reply, "detail").unwrap_or(""));
     let headline = match code {
-        "build_failed" => format!("The build of {release} failed, so nothing was started."),
-        "start_failed" => {
-            format!("{release} didn't start, or one of its jobs exited with an error.")
-        }
-        "health_failed" => format!("{release} started but never passed its health check."),
-        "soak_failed" => {
-            format!("{release} went live but broke soon after, so visitors were moved back.")
-        }
-        "stalled" => format!("The deploy of {release} stopped before it finished."),
-        "unavailable" => "Funade couldn't reach something it needs.".into(),
-        "invalid" => "Funade can't deploy this: the app's files have a problem.".into(),
-        "not_configured" => "Funade isn't set up for this yet.".into(),
-        _ => "Funade didn't do that.".into(),
+        "build_failed" => format!("Build failed for {release}; nothing was started."),
+        "start_failed" => format!("{release} failed to start, or a job exited with an error."),
+        "health_failed" => format!("{release} failed its health check."),
+        "soak_failed" => format!("{release} failed during soak and traffic was rolled back."),
+        "stalled" => format!("Deploy of {release} stalled before completing."),
+        "unavailable" => "Required service unavailable.".into(),
+        "invalid" => "Invalid configuration.".into(),
+        "not_configured" => "Not configured.".into(),
+        _ => "Command refused.".into(),
     };
-    let deploying = matches!(
+    let is_deploy_failure = matches!(
         code,
         "build_failed" | "start_failed" | "health_failed" | "soak_failed" | "stalled"
     );
-    let mut out = vec![headline];
-    if !deploying && !detail.is_empty() {
-        out.push(detail);
+    let mut lines = vec![headline];
+    if !is_deploy_failure && !detail.is_empty() {
+        lines.push(detail);
     }
-    if deploying {
-        out.push(match text(reply, "live") {
+    if is_deploy_failure {
+        lines.push(match str_field(reply, "live") {
             Some(live) if code == "soak_failed" => {
-                format!("Your visitors are back on {}.", short(live))
+                format!("Traffic is back on {}.", short_sha(live))
             }
-            Some(live) => format!("Your visitors are still on {}.", short(live)),
-            None => "No version is live yet, so nothing changed for visitors.".into(),
+            Some(live) => format!("Traffic is still on {}.", short_sha(live)),
+            None => "No release is live yet.".into(),
         });
     }
-    out
+    lines
 }
 
-fn deployed(reply: &Map<String, Value>, rollback: bool) -> Vec<String> {
-    let sha = short(text(reply, "sha").unwrap_or("?"));
-    let mut out = vec![if rollback {
-        format!("Rolled back. {sha} is live.")
+fn render_deploy(reply: &Map<String, Value>, rollback: bool) -> Vec<String> {
+    let sha = short_sha(str_field(reply, "sha").unwrap_or("?"));
+    let mut lines = vec![if rollback {
+        format!("Rolled back to {sha}.")
     } else {
         format!("{sha} is live.")
     }];
     if reply.get("settled") == Some(&Value::Bool(false)) {
-        out.push(
-            "The previous version keeps running for a few minutes, and Funade switches back to it \
-             if this one breaks. You don't need to wait."
+        lines.push(
+            "The previous release stays running during the soak window for automatic rollback."
                 .into(),
         );
     }
-    out
+    lines
 }
 
-fn doing(verb: &str) -> &'static str {
+fn action_description(verb: &str) -> &'static str {
     match verb {
-        "build" => "building the new version",
-        "replace" => "restarting databases and workers for the new version",
-        "start" => "starting the new version",
-        "admit" => "about to send visitors to the new version",
-        "confirm" => "marking the new version as good",
-        "reject" => "marking a version as failed",
-        "retire" => "stopping the old version (it stays on the server for rollbacks)",
-        "evict" => "removing a failed version",
-        _ => "working",
+        "build" => "building the new release",
+        "replace" => "updating in-place services",
+        "start" => "starting the new release",
+        "admit" => "switching traffic to the new release",
+        "confirm" => "confirming the new release",
+        "reject" => "marking a release as failed",
+        "retire" => "retiring the previous release",
+        "evict" => "removing a failed release",
+        _ => "reconciling",
     }
 }
 
-fn status(reply: &Map<String, Value>) -> Vec<String> {
-    let want = text(reply, "want").map(short).unwrap_or_default();
+fn render_status(reply: &Map<String, Value>) -> Vec<String> {
+    let target = str_field(reply, "want").map(short_sha).unwrap_or_default();
     let pinned = reply.get("pinned") == Some(&Value::Bool(true));
-    let mut out = vec![match text(reply, "live").map(short) {
-        Some(live) if pinned && live == want => format!(
-            "{live} is live. You rolled back to it, so Funade stays on it until you push a new commit."
-        ),
-        Some(live) if live == want => {
-            format!("{live} is live. That's the newest commit on your branch.")
+    let mut lines = vec![match str_field(reply, "live").map(short_sha) {
+        Some(live) if pinned && live == target => {
+            format!("{live} is live (pinned by rollback until a new commit is pushed).")
         }
-        Some(live) => format!("{live} is live. The newest commit on your branch is {want}."),
-        None => format!("Nothing is live yet. The newest commit on your branch is {want}."),
+        Some(live) if pinned => {
+            format!("{live} is live; rolling back to pinned release {target}.")
+        }
+        Some(live) if live == target => {
+            format!("{live} is live (matches branch head).")
+        }
+        Some(live) => format!("{live} is live; branch head is {target}."),
+        None if pinned => format!("No release is live; target is pinned release {target}."),
+        None => format!("No release is live; branch head is {target}."),
     }];
-    if let Some(verb) = text(reply, "pending") {
-        out.push(format!("Right now Funade is {}.", doing(verb)));
+    if let Some(verb) = str_field(reply, "pending") {
+        lines.push(format!("Pending: {}.", action_description(verb)));
     }
-    match text(reply, "in_place") {
-        Some("passing") => out.push("Databases and workers are healthy.".into()),
-        Some("failing") => out.push("A database or worker isn't healthy.".into()),
+    match str_field(reply, "in_place") {
+        Some("passing") => lines.push("In-place services are healthy.".into()),
+        Some("failing") => lines.push("In-place services are unhealthy.".into()),
         _ => {}
     }
     let releases = reply
@@ -187,48 +186,47 @@ fn status(reply: &Map<String, Value>) -> Vec<String> {
         .cloned()
         .unwrap_or_default();
     if !releases.is_empty() {
-        out.push(String::new());
-        out.push("Versions on the server:".into());
+        lines.push(String::new());
+        lines.push("Releases:".into());
         let rows: Vec<Vec<String>> = releases
             .iter()
             .map(|release| {
                 let field = |name: &str| release.get(name).and_then(Value::as_str).unwrap_or("");
-                let role = match field("role") {
-                    "live" => "live",
-                    "candidate" => "new, being checked",
-                    "previous" => "previous, on standby",
-                    "failed" => "failed",
-                    other => other,
-                };
+                let role = field("role");
                 let health = match field("health") {
                     "passing" => "healthy",
                     "failing" => "unhealthy",
-                    _ => "not checked yet",
+                    _ => "unknown",
                 };
                 let verdict = match release.get("verdict") {
-                    Some(Value::String(passed)) if passed == "passed" => "worked".to_owned(),
+                    Some(Value::String(passed)) if passed == "passed" => "passed".to_owned(),
                     Some(Value::Object(failed)) => {
                         match failed.get("failed").and_then(Value::as_str) {
-                            Some("build_failed") => "failed to build".into(),
-                            Some("start_failed") => "failed to start".into(),
-                            Some("health_failed") => "failed its health check".into(),
-                            Some("soak_failed") => "broke after going live".into(),
+                            Some("build_failed") => "build failed".into(),
+                            Some("start_failed") => "start failed".into(),
+                            Some("health_failed") => "health check failed".into(),
+                            Some("soak_failed") => "soak failed".into(),
                             _ => "failed".into(),
                         }
                     }
                     _ => String::new(),
                 };
-                vec![short(field("sha")), role.into(), health.into(), verdict]
+                vec![
+                    short_sha(field("sha")),
+                    role.into(),
+                    health.into(),
+                    verdict,
+                ]
             })
             .collect();
-        out.extend(table(&rows));
+        lines.extend(render_table(&rows));
     }
-    out
+    lines
 }
 
-fn logs(reply: &Map<String, Value>) -> Vec<String> {
-    let release = short(text(reply, "release").unwrap_or("?"));
-    let mut out = vec![format!("Logs from {release}:")];
+fn render_logs(reply: &Map<String, Value>) -> Vec<String> {
+    let release = short_sha(str_field(reply, "release").unwrap_or("?"));
+    let mut lines = vec![format!("Logs for {release}:")];
     for log in reply
         .get("logs")
         .and_then(Value::as_array)
@@ -236,39 +234,39 @@ fn logs(reply: &Map<String, Value>) -> Vec<String> {
         .flatten()
     {
         let service = log.get("service").and_then(Value::as_str).unwrap_or("?");
-        out.push(String::new());
-        out.push(format!("── {service} ──"));
-        let lines: Vec<&str> = log
+        lines.push(String::new());
+        lines.push(format!("── {service} ──"));
+        let entries: Vec<&str> = log
             .get("lines")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
             .collect();
-        if lines.is_empty() {
-            out.push("(nothing)".into());
+        if entries.is_empty() {
+            lines.push("(no output)".into());
         }
-        out.extend(lines.into_iter().map(str::to_owned));
+        lines.extend(entries.into_iter().map(str::to_owned));
     }
-    out
+    lines
 }
 
-fn change_word(change: &str) -> &str {
+fn change_label(change: &str) -> &str {
     match change {
         "created" => "Created",
         "updated" => "Updated",
-        "kept" => "Already there",
+        "kept" => "Unchanged",
         "would create" => "Would create",
         other => other,
     }
 }
 
-fn init(reply: &Map<String, Value>) -> Vec<String> {
-    let app = text(reply, "app").unwrap_or("the app");
-    let stage = text(reply, "stage").unwrap_or("prod");
-    let branch = text(reply, "branch").unwrap_or("main");
-    let mut out = vec![format!(
-        "{app} is set up. The {stage} stage deploys the {branch} branch."
+fn render_init(reply: &Map<String, Value>) -> Vec<String> {
+    let app = str_field(reply, "app").unwrap_or("app");
+    let stage = str_field(reply, "stage").unwrap_or("prod");
+    let branch = str_field(reply, "branch").unwrap_or("main");
+    let mut lines = vec![format!(
+        "Initialized {app} (stage `{stage}`, branch `{branch}`)."
     )];
     let rows: Vec<Vec<String>> = reply
         .get("steps")
@@ -278,21 +276,21 @@ fn init(reply: &Map<String, Value>) -> Vec<String> {
         .map(|step| {
             let field = |name: &str| step.get(name).and_then(Value::as_str).unwrap_or("");
             vec![
-                change_word(field("change")).to_owned(),
+                change_label(field("change")).to_owned(),
                 field("what").to_owned(),
                 field("at").to_owned(),
             ]
         })
         .collect();
     if !rows.is_empty() {
-        out.push(String::new());
-        out.extend(table(&rows));
+        lines.push(String::new());
+        lines.extend(render_table(&rows));
     }
-    out
+    lines
 }
 
-fn added(reply: &Map<String, Value>) -> Vec<String> {
-    let item = text(reply, "item").unwrap_or("the item");
+fn render_add(reply: &Map<String, Value>) -> Vec<String> {
+    let item = str_field(reply, "item").unwrap_or("item");
     let files: Vec<&Value> = reply
         .get("files")
         .and_then(Value::as_array)
@@ -300,33 +298,33 @@ fn added(reply: &Map<String, Value>) -> Vec<String> {
         .flatten()
         .collect();
     let dry_run = files.iter().any(|file| file.get("content").is_some());
-    let mut out = vec![if dry_run {
-        format!("Here's what `funade add {item}` would write. Nothing was written yet.")
+    let mut lines = vec![if dry_run {
+        format!("Dry run for `funade add {item}` (no files written):")
     } else {
         format!("Added {item}.")
     }];
-    if let Some(source) = text(reply, "source") {
-        out.push(format!("It came from {source}."));
+    if let Some(source) = str_field(reply, "source") {
+        lines.push(format!("Source: {source}"));
     }
-    out.push(String::new());
+    lines.push(String::new());
     let rows: Vec<Vec<String>> = files
         .iter()
         .map(|file| {
             let field = |name: &str| file.get(name).and_then(Value::as_str).unwrap_or("");
             vec![
-                change_word(field("change")).to_owned(),
+                change_label(field("change")).to_owned(),
                 field("target").to_owned(),
             ]
         })
         .collect();
-    out.extend(table(&rows));
+    lines.extend(render_table(&rows));
     if dry_run {
         for file in &files {
             let target = file.get("target").and_then(Value::as_str).unwrap_or("?");
             let content = file.get("content").and_then(Value::as_str).unwrap_or("");
-            out.push(String::new());
-            out.push(format!("── {target} ──"));
-            out.push(content.trim_end().to_owned());
+            lines.push(String::new());
+            lines.push(format!("── {target} ──"));
+            lines.push(content.trim_end().to_owned());
         }
     }
     let flags: Vec<&Value> = reply
@@ -336,8 +334,8 @@ fn added(reply: &Map<String, Value>) -> Vec<String> {
         .flatten()
         .collect();
     if !flags.is_empty() {
-        out.push(String::new());
-        out.push("Look at these settings before you deploy. They give the app a lot of access to your server:".into());
+        lines.push(String::new());
+        lines.push("Review these privileged settings before deploying:".into());
         let rows: Vec<Vec<String>> = flags
             .iter()
             .map(|flag| {
@@ -347,7 +345,7 @@ fn added(reply: &Map<String, Value>) -> Vec<String> {
                 vec![format!("{target}:{line}"), what.to_owned()]
             })
             .collect();
-        out.extend(table(&rows));
+        lines.extend(render_table(&rows));
     }
-    out
+    lines
 }

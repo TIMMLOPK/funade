@@ -31,7 +31,7 @@ After those 5 minutes the old containers are stopped, but they stay on the serve
 
 Not every container can safely run twice at the same time. Two copies of a database writing to the same files would be a disaster, for example. So Funade sorts the services in your `compose.yaml` into three groups and handles each one differently:
 
-| Kind of service | How Funade recognises it | What happens when you deploy |
+| Kind of service | How Funade recognizes it | What happens when you deploy |
 | --- | --- | --- |
 | **Web services** | It's imported in your `Caddyfile` | A new copy starts next to the old one. No downtime, and Funade switches back on its own if the new one breaks. |
 | **Databases, workers and anything that stores data** | It has a volume, uses `network_mode`, or isn't in your `Caddyfile` | It's restarted in place when it changes, with a short restart, just like plain Docker Compose. |

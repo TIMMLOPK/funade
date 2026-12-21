@@ -43,11 +43,11 @@ If your app is already running on that server, read [Move an existing app](/guid
 
    This installs Funade on the server, starts Caddy (the web server that handles your domain and HTTPS), and starts a small background service that deploys every time you push. It also adds a Git remote called `funade` to your repo, and remembers the server so you don't have to type it again.
 
-   If your repo doesn't have a `compose.yaml` yet, `init` looks at your project, and if it recognises it (Node, a static site, Python, Go or Rust) it writes starter files for you. It then asks which domain your app should live on and writes a `Caddyfile` for it. It never overwrites a file you already have.
+   If your repo doesn't have a `compose.yaml` yet, `init` looks at your project, and if it recognizes it (Node, a static site, Python, Go or Rust) it writes starter files for you. It then asks which domain your app should live on and writes a `Caddyfile` for it. It never overwrites a file you already have.
 
    You can run `init` again whenever you like. It only fixes or adds what's missing.
 
-4. **Check your `compose.yaml` and `Caddyfile`.** If `init` didn't write them, add them now. Either let Funade write them, or write them yourself:
+4. **Check your `compose.yaml` and `Caddyfile`.** If `init` didn't write them, add them now. You can let Funade write them, or write them yourself:
 
    <Tabs syncKey="install">
    <TabItem label="Command">
@@ -88,7 +88,7 @@ If your app is already running on that server, read [Move an existing app](/guid
 
    These are ordinary files in your repo, and you can edit them however you like. There's more about what goes in them [further down this page](#the-two-files-funade-needs).
 
-5. **Commit and push.** Pushing to the `funade` remote is what starts a deploy:
+5. **Commit and push.** Pushing to the `funade` remote is how you can start a new deploy:
 
    ```sh
    git add . && git commit -m "Deploy with Funade"

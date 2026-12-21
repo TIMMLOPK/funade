@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use crate::engine::Outcome;
-use crate::model::{Health, Log, Policy, Reason, Role, RunState, Seen, Sha, Time, Verdict};
+use crate::model::{Health, Log, ObservedState, Policy, Reason, Role, RunState, Sha, Time, Verdict};
 use crate::ports::PortError;
 use crate::reconcile::next;
 use crate::release::CompileError;
@@ -224,11 +224,17 @@ pub struct Release {
     pub verdict: Option<Verdict>,
 }
 
-pub fn status(want: &Sha, pinned: bool, seen: &Seen, now: Time, policy: &Policy) -> Reply<Status> {
-    let action = next(want, seen, now, policy);
+pub fn status(
+    want: &Sha,
+    pinned: bool,
+    state: &ObservedState,
+    now: Time,
+    policy: &Policy,
+) -> Reply<Status> {
+    let action = next(want, state, now, policy);
     let pending = (action != crate::model::Action::Nothing).then(|| action.verb());
-    let live = seen.routed.clone();
-    let mut shas: Vec<&Sha> = seen.instances.keys().chain(&live).collect();
+    let live = state.routed.clone();
+    let mut shas: Vec<&Sha> = state.instances.keys().chain(&live).collect();
     shas.sort();
     shas.dedup();
     let releases = shas
@@ -236,13 +242,13 @@ pub fn status(want: &Sha, pinned: bool, seen: &Seen, now: Time, policy: &Policy)
         .filter_map(|sha| {
             Some(Release {
                 sha: sha.clone(),
-                role: seen.role(sha)?,
-                health: seen.health(sha),
-                verdict: seen.verdict(sha),
+                role: state.role(sha)?,
+                health: state.health(sha),
+                verdict: state.verdict(sha),
             })
         })
         .collect();
-    let next = match seen.verdict(want) {
+    let next = match state.verdict(want) {
         Some(Verdict::Failed(reason)) => Failure {
             code: reason.into(),
             sha: Some(want.clone()),
@@ -255,13 +261,13 @@ pub fn status(want: &Sha, pinned: bool, seen: &Seen, now: Time, policy: &Policy)
     Reply {
         ok: true,
         body: Status {
-            settled: pending.is_none() && live.as_ref() == Some(want) && seen.passed(want),
+            settled: pending.is_none() && live.as_ref() == Some(want) && state.passed(want),
             want: want.clone(),
             pinned,
             live,
             pending,
-            in_place: match seen.in_place.state {
-                RunState::Running => seen.in_place.health,
+            in_place: match state.in_place.state {
+                RunState::Running => state.in_place.health,
                 RunState::Exited => Health::Failing,
             },
             releases,

@@ -4,7 +4,7 @@ use common::{POLICY, engine, sha};
 use funade::cli;
 use funade::contract::{self, Code, Failure};
 use funade::ports::Clock;
-use funade::sim::{Behaviour, Sim};
+use funade::sim::{Behavior, Sim};
 use serde_json::json;
 
 fn position(code: Code) -> usize {
@@ -22,7 +22,7 @@ fn position(code: Code) -> usize {
 }
 
 #[test]
-fn every_failure_carries_a_next_move_that_is_a_real_command() {
+fn all_failure_codes_emit_valid_next_commands() {
     for (i, code) in Code::ALL.into_iter().enumerate() {
         assert_eq!(position(code), i);
         for sha in [None, Some(sha("3f9a1c0"))] {
@@ -46,11 +46,11 @@ fn every_failure_carries_a_next_move_that_is_a_real_command() {
 }
 
 #[test]
-fn failed_deploy_reads_as_documented() {
+fn failed_deploy_json_shape() {
     let sim = Sim::new();
     let engine = engine(&sim);
     engine.deploy(&sha("a")).unwrap();
-    sim.script(&sha("b"), Behaviour::NeverHealthy);
+    sim.script(&sha("b"), Behavior::NeverHealthy);
 
     let reply = contract::deploy(engine.deploy(&sha("b")).unwrap());
     assert_eq!(
@@ -70,7 +70,7 @@ fn failed_deploy_reads_as_documented() {
 }
 
 #[test]
-fn successful_deploy_and_status_read_as_documented() {
+fn successful_deploy_and_status_json_shape() {
     let sim = Sim::new();
     let engine = engine(&sim);
     let a = sha("a");

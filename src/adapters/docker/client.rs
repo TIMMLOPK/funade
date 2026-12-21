@@ -343,7 +343,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn docker_timestamps_parse_to_epoch_seconds() {
+    fn parse_time_handles_docker_timestamps() {
         assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(Time(0)));
         assert_eq!(
             parse_time("2026-11-15T09:13:11.069823011Z"),
@@ -358,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn a_container_that_vanished_between_listing_and_inspecting_is_not_an_error() {
+    fn vanished_container_during_inspect_is_ignored() {
         assert!(only_vanished("Error: No such object: 3f9a1c0d\n"));
         assert!(!only_vanished(""));
         assert!(!only_vanished(
@@ -367,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn a_daemon_that_is_down_is_unavailable_and_anything_else_failed() {
+    fn daemon_unreachable_error_maps_to_unavailable() {
         let down = "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.";
         assert!(matches!(
             classify("x".into(), down),

@@ -332,7 +332,7 @@ impl Drop for Bed {
 
 #[test]
 #[ignore = "needs Docker; run with --ignored"]
-fn deploys_refuses_a_broken_release_and_rolls_back_on_real_containers() {
+fn docker_deploy_reject_and_rollback() {
     step("set up a repository, a proxy and a stage");
     let bed = Bed::new();
     let engine = bed.engine();
@@ -483,7 +483,7 @@ fn remove_app(app: &str, edge: &str) {
 
 #[test]
 #[ignore = "needs Docker; run with --ignored"]
-fn docker_meets_the_runtime_contract() {
+fn docker_runtime_conformance() {
     let (app, edge) = ("fcon", "fcon-edge");
     remove_app(app, edge);
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("contract-{}", host::now().0));
@@ -701,7 +701,7 @@ fn edge_aliases(project: &str) -> Vec<String> {
 
 #[test]
 #[ignore = "needs Docker; run with --ignored"]
-fn compose_and_funade_start_the_same_containers() {
+fn docker_matches_compose_container_specs() {
     attempt("docker", &["network", "create", DIFF_EDGE]);
     for case in corpus() {
         let name = case.file_name().unwrap().to_string_lossy().into_owned();

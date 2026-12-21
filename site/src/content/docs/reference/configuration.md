@@ -40,7 +40,7 @@ Here's what `init` writes for an app called `shop`:
 | `root` | No | Where Funade keeps its history of versions and their logs. Default: `/var/lib/funade`. |
 | `policy` | No | Timings, described below. |
 
-If the file has a setting Funade doesn't recognise, it stops and tells you, so a typo can't go unnoticed.
+If the file has a setting Funade doesn't recognize, it stops and tells you, so a typo can't go unnoticed.
 
 To add a staging stage on the same server, add it under `stages`:
 

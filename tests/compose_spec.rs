@@ -47,7 +47,7 @@ fn assert_same(kind: &str, in_schema: &BTreeSet<String>, in_table: &BTreeSet<Str
 }
 
 #[test]
-fn every_top_level_key_of_the_compose_spec_is_classified() {
+fn top_level_compose_keys_are_classified() {
     let schema = schema();
     assert_same(
         "top-level",
@@ -57,7 +57,7 @@ fn every_top_level_key_of_the_compose_spec_is_classified() {
 }
 
 #[test]
-fn every_service_key_of_the_compose_spec_is_classified() {
+fn service_compose_keys_are_classified() {
     let schema = schema();
     let definitions = &schema["$defs"];
     let service = &definitions["service"];
@@ -81,7 +81,7 @@ fn every_service_key_of_the_compose_spec_is_classified() {
 }
 
 #[test]
-fn the_tables_are_sorted_and_have_no_duplicates() {
+fn key_tables_are_sorted_and_unique() {
     for table in [TOP_LEVEL_KEYS, SERVICE_KEYS] {
         let names: Vec<&str> = table.iter().map(|(key, _)| *key).collect();
         let mut sorted = names.clone();
@@ -121,7 +121,7 @@ fn sample(key: &str) -> Value {
 }
 
 #[test]
-fn in_place_only_service_keys_refuse_traffic_and_still_run_in_place() {
+fn in_place_only_service_keys_refuse_routing() {
     let in_place_only = SERVICE_KEYS
         .iter()
         .filter(|(_, coverage)| *coverage == Coverage::InPlaceOnly);
@@ -139,7 +139,7 @@ fn in_place_only_service_keys_refuse_traffic_and_still_run_in_place() {
 }
 
 #[test]
-fn unsupported_keys_are_refused() {
+fn unsupported_compose_keys_are_refused() {
     let tables = [("top-level", TOP_LEVEL_KEYS), ("service", SERVICE_KEYS)];
     for (table, keys) in tables {
         let unsupported = keys

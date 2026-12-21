@@ -43,7 +43,7 @@ pub struct Request {
 }
 
 impl Request {
-    fn again(&self) -> String {
+    fn rerun_args(&self) -> String {
         match &self.folder {
             Some(folder) => format!("{} --dir {folder}", self.item),
             None => self.item.clone(),
@@ -114,7 +114,7 @@ pub struct Flag {
 }
 
 #[derive(Debug, Serialize)]
-pub struct Written {
+pub struct FileOutcome {
     pub target: String,
     pub change: &'static str,
     pub bytes: usize,
@@ -123,10 +123,10 @@ pub struct Written {
 }
 
 #[derive(Debug, Serialize)]
-pub struct Added {
+pub struct AddResult {
     pub item: String,
     pub source: String,
-    pub files: Vec<Written>,
+    pub files: Vec<FileOutcome>,
     pub flags: Vec<Flag>,
 }
 
@@ -165,13 +165,13 @@ fn add(
     dir: &Path,
     root: &Path,
     confirm: &mut dyn Confirm,
-) -> Result<Reply<Added>, Output> {
+) -> Result<Reply<AddResult>, Output> {
     if request.domain.is_some() || request.service.is_some() {
         return Err(refused(
             "--domain and --service go with `funade add proxy`",
             vec![hint(
                 &format!("funade add {PROXY} --domain {EXAMPLE_DOMAIN}"),
-                "write the Caddyfile once the app's files are in place",
+                "write the Caddyfile once the app files are in place",
             )],
         ));
     }
@@ -182,7 +182,7 @@ fn add(
             Failure {
                 code: Code::Invalid,
                 ..Failure::refused(format!(
-                    "{} is not a registry item funade can add: {problem}",
+                    "{} is not a valid registry item: {problem}",
                     source.label()
                 ))
             },
@@ -193,71 +193,71 @@ fn add(
         )
     })?;
     let item = match &request.folder {
-        Some(folder) => into_folder(item, &folder_in(folder, root)?),
+        Some(folder) => into_folder(item, &validate_dir(folder, root)?),
         None => item,
     };
-    let flags = flags(&item);
-    let plan = plan(&item, root)?;
+    let detected_flags = scan_flags(&item);
+    let writes = plan_writes(&item, root)?;
     let label = source.label();
     if request.dry_run {
-        return Ok(reply(
+        return Ok(build_reply(
             &item,
-            &request.again(),
+            &request.rerun_args(),
             label,
-            plan,
-            flags,
+            writes,
+            detected_flags,
             true,
             root,
         ));
     }
     if !source.trusted() && !request.yes {
-        let review = review(&item, &label, &plan, &flags);
-        match confirm.confirm(&review) {
+        let summary = format_review(&item, &label, &writes, &detected_flags);
+        match confirm.confirm(&summary) {
             Some(true) => {}
             Some(false) => {
                 return Err(refused(
-                    "nothing was written: the files were not accepted",
+                    "nothing was written: confirmation declined",
                     vec![],
                 ));
             }
             None => {
-                let again = format!("funade add {}", request.again());
+                let rerun = format!("funade add {}", request.rerun_args());
                 return Err(refused(
                     format!(
-                        "{label} is not built into funade, so its files need a person's yes; nothing was written"
+                        "{label} is not a built-in item and requires confirmation; nothing was written"
                     ),
                     vec![
                         hint(
-                            &format!("{again} --dry-run"),
-                            "read every file and flag it would write, and show them to the person",
+                            &format!("{rerun} --dry-run"),
+                            "inspect every file and flagged setting before writing",
                         ),
                         hint(
-                            &format!("{again} --yes"),
-                            "write the files once the person has read them and agreed",
+                            &format!("{rerun} --yes"),
+                            "write the files after reviewing them",
                         ),
                     ],
                 ));
             }
         }
     }
-    write(&plan, root)?;
-    Ok(reply(
+    apply_writes(&writes, root)?;
+    Ok(build_reply(
         &item,
-        &request.again(),
+        &request.rerun_args(),
         label,
-        plan,
-        flags,
+        writes,
+        detected_flags,
         false,
         root,
     ))
 }
 
-fn folder_in(folder: &str, root: &Path) -> Result<String, Output> {
-    let folder = safe_target(folder).map_err(|why| refused(format!("--dir: {why}"), vec![]))?;
+fn validate_dir(folder: &str, root: &Path) -> Result<String, Output> {
+    let folder = safe_target(folder).map_err(|reason| refused(format!("--dir: {reason}"), vec![]))?;
     if !root.join(&folder).is_dir() {
         return Err(refused(
             format!(
-                "--dir: there is no folder `{folder}` in the repository; give the folder that holds the app's code"
+                "--dir: folder `{folder}` does not exist in this repository; pass the folder containing the app code"
             ),
             vec![],
         ));
@@ -448,7 +448,7 @@ fn load(source: &Source) -> Result<String, Output> {
                 },
                 vec![hint(
                     &format!("curl -fsSL {url}"),
-                    "a person checks the URL serves the item's JSON",
+                    "check that the URL serves the item's JSON",
                 )],
             )
         }),
@@ -539,11 +539,11 @@ pub fn is_compose(target: &str) -> bool {
     COMPOSE_FILES.contains(&name)
 }
 
-pub fn flags(item: &Item) -> Vec<Flag> {
+pub fn scan_flags(item: &Item) -> Vec<Flag> {
     let mut found = Vec::new();
     for file in item.files.iter().filter(|file| is_compose(&file.target)) {
         for (index, line) in file.content.lines().enumerate() {
-            if let Some(what) = risky(line) {
+            if let Some(what) = detect_risky_setting(line) {
                 found.push(Flag {
                     target: file.target.clone(),
                     line: index + 1,
@@ -555,7 +555,7 @@ pub fn flags(item: &Item) -> Vec<Flag> {
     found
 }
 
-fn risky(line: &str) -> Option<String> {
+fn detect_risky_setting(line: &str) -> Option<String> {
     let text = line.split(" #").next().unwrap_or(line).trim();
     let unquote = |value: &str| {
         value
@@ -615,19 +615,19 @@ fn host_path(path: &str) -> bool {
 }
 
 #[derive(Debug)]
-pub struct Step {
+pub struct PlannedWrite {
     pub target: String,
     pub content: String,
     pub same: bool,
 }
 
-fn plan(item: &Item, root: &Path) -> Result<Vec<Step>, Output> {
-    let mut steps = Vec::new();
+fn plan_writes(item: &Item, root: &Path) -> Result<Vec<PlannedWrite>, Output> {
+    let mut writes = Vec::new();
     let mut conflicts = Vec::new();
     for file in &item.files {
         let path = root.join(&file.target);
         let same = match fs::read_to_string(&path) {
-            Ok(had) if had == file.content => true,
+            Ok(existing) if existing == file.content => true,
             Ok(_) => {
                 conflicts.push(file.target.clone());
                 continue;
@@ -638,30 +638,30 @@ fn plan(item: &Item, root: &Path) -> Result<Vec<Step>, Output> {
             }
             Err(_) => false,
         };
-        steps.push(Step {
+        writes.push(PlannedWrite {
             target: file.target.clone(),
             content: file.content.clone(),
             same,
         });
     }
     if conflicts.is_empty() {
-        return Ok(steps);
+        return Ok(writes);
     }
     Err(refused(
         format!(
-            "nothing was written: {} already exist{} with other content, and funade never overwrites a file",
+            "nothing was written: {} already exist{} with different content, and funade never overwrites existing files",
             conflicts.join(", "),
             if conflicts.len() == 1 { "s" } else { "" }
         ),
         vec![hint(
             &format!("git mv {} {}.old", conflicts[0], conflicts[0]),
-            "move the file aside, add the item, then merge what you need back by hand",
+            "move the existing file aside, add the item, then merge your changes back",
         )],
     ))
 }
 
-fn write(plan: &[Step], root: &Path) -> Result<(), Output> {
-    for step in plan.iter().filter(|step| !step.same) {
+fn apply_writes(writes: &[PlannedWrite], root: &Path) -> Result<(), Output> {
+    for step in writes.iter().filter(|step| !step.same) {
         let path = root.join(&step.target);
         let wrote = path
             .parent()
@@ -677,11 +677,11 @@ fn write(plan: &[Step], root: &Path) -> Result<(), Output> {
     Ok(())
 }
 
-fn review(item: &Item, label: &str, plan: &[Step], flags: &[Flag]) -> String {
+fn format_review(item: &Item, label: &str, writes: &[PlannedWrite], flags: &[Flag]) -> String {
     let mut text = format!("{} from {label} would write:\n", item.name);
-    for step in plan {
+    for step in writes {
         let note = if step.same {
-            "already there, unchanged"
+            "already exists, unchanged"
         } else {
             "new"
         };
@@ -692,33 +692,33 @@ fn review(item: &Item, label: &str, plan: &[Step], flags: &[Flag]) -> String {
         ));
     }
     if !flags.is_empty() {
-        text.push_str("Read these before you agree:\n");
+        text.push_str("Review these settings before confirming:\n");
         for flag in flags {
             text.push_str(&format!("  {}:{}  {}\n", flag.target, flag.line, flag.what));
         }
     }
-    text.push_str("Nothing from the item runs. Read the files with --dry-run.\n");
+    text.push_str("Nothing from the item runs. Inspect the full files with --dry-run.\n");
     text
 }
 
-fn reply(
+fn build_reply(
     item: &Item,
-    asked: &str,
+    rerun: &str,
     source: String,
-    plan: Vec<Step>,
+    writes: Vec<PlannedWrite>,
     flags: Vec<Flag>,
     dry_run: bool,
     root: &Path,
-) -> Reply<Added> {
-    let created: Vec<String> = plan
+) -> Reply<AddResult> {
+    let created: Vec<String> = writes
         .iter()
         .filter(|step| !step.same)
         .map(|step| step.target.clone())
         .collect();
-    let routed = plan.iter().any(|step| is_compose(&step.target));
-    let files = plan
+    let routed = writes.iter().any(|step| is_compose(&step.target));
+    let files = writes
         .into_iter()
-        .map(|step| Written {
+        .map(|step| FileOutcome {
             change: match (step.same, dry_run) {
                 (true, _) => "kept",
                 (false, true) => "would create",
@@ -733,20 +733,20 @@ fn reply(
     if dry_run {
         next.push(hint(
             &format!(
-                "funade add {asked}{}",
+                "funade add {rerun}{}",
                 if source.starts_with("built in") {
                     ""
                 } else {
                     " --yes"
                 }
             ),
-            "write these files once the person agrees",
+            "write these files after reviewing them",
         ));
     } else {
         if routed && !root.join(CADDYFILE).exists() {
             next.push(hint(
                 &format!("funade add {PROXY} --domain {EXAMPLE_DOMAIN}"),
-                "route a domain to the web service; ask the person for the domain, and point its DNS at the server",
+                "route a domain to the web service (its DNS must point at the server)",
             ));
         }
         if !created.is_empty() {
@@ -755,7 +755,7 @@ fn reply(
     }
     Reply {
         ok: true,
-        body: Added {
+        body: AddResult {
             item: item.name.clone(),
             source,
             files,
@@ -849,29 +849,29 @@ pub fn caddyfile(domain: &str, service: &str) -> String {
     format!("{domain} {{\n    encode gzip zstd\n    import funade/{service}.caddy\n}}\n")
 }
 
-fn proxy(request: &Request, root: &Path) -> Result<Reply<Added>, Output> {
+fn proxy(request: &Request, root: &Path) -> Result<Reply<AddResult>, Output> {
     if request.folder.is_some() {
         return Err(refused(
             "--dir goes with an item; the Caddyfile always sits at the root of the repository",
             vec![],
         ));
     }
-    let ask = hint(
+    let domain_hint = hint(
         &format!("funade add {PROXY} --domain {EXAMPLE_DOMAIN}"),
-        "ask the person which domain serves the app; its DNS must point at the server",
+        "specify the domain for this app (its DNS must point at the server)",
     );
     let Some(domain) = request.domain.as_deref().map(str::to_lowercase) else {
         return Err(refused(
-            "say which domain serves the app with --domain",
-            vec![ask],
+            "specify the domain for this app with --domain",
+            vec![domain_hint],
         ));
     };
     if !valid_domain(&domain) {
         return Err(refused(
             format!(
-                "`{domain}` is not a domain; write it like app.example.com, or :80 for plain HTTP on every address"
+                "`{domain}` is not a valid domain; use a format like app.example.com, or :80 for plain HTTP"
             ),
-            vec![ask],
+            vec![domain_hint],
         ));
     }
     let service = match &request.service {
@@ -897,19 +897,19 @@ fn proxy(request: &Request, root: &Path) -> Result<Reply<Added>, Output> {
             content: caddyfile(&domain, &service),
         }],
     };
-    let plan = plan(&item, root)?;
+    let writes = plan_writes(&item, root)?;
     if !request.dry_run {
-        write(&plan, root)?;
+        apply_writes(&writes, root)?;
     }
-    let again = match &request.domain {
+    let rerun = match &request.domain {
         Some(domain) => format!("{PROXY} --domain {domain}"),
         None => PROXY.into(),
     };
-    Ok(reply(
+    Ok(build_reply(
         &item,
-        &again,
+        &rerun,
         "built in: proxy".into(),
-        plan,
+        writes,
         vec![],
         request.dry_run,
         root,
@@ -992,13 +992,13 @@ pub fn detect(root: &Path) -> Vec<&'static str> {
     found
 }
 
-pub struct Filled {
+pub struct AutoFillResult {
     pub steps: Vec<Value>,
     pub next: Vec<Hint>,
 }
 
-pub fn fill_missing(root: &Path, domain: &mut dyn FnMut() -> Option<String>) -> Filled {
-    let mut filled = Filled {
+pub fn fill_missing(root: &Path, domain: &mut dyn FnMut() -> Option<String>) -> AutoFillResult {
+    let mut result = AutoFillResult {
         steps: Vec::new(),
         next: Vec::new(),
     };
@@ -1012,7 +1012,7 @@ pub fn fill_missing(root: &Path, domain: &mut dyn FnMut() -> Option<String>) -> 
                 for file in &item.files {
                     let path = root.join(&file.target);
                     if path.exists() {
-                        filled.steps.push(step("app files", &file.target, "kept"));
+                        result.steps.push(step("app files", &file.target, "kept"));
                         continue;
                     }
                     let wrote = path
@@ -1021,26 +1021,26 @@ pub fn fill_missing(root: &Path, domain: &mut dyn FnMut() -> Option<String>) -> 
                         .and_then(|()| fs::write(&path, &file.content));
                     match wrote {
                         Ok(()) => {
-                            filled
+                            result
                                 .steps
                                 .push(step("app files", &file.target, "created"));
                             created.push(file.target.clone());
                         }
-                        Err(error) => filled.next.push(hint(
+                        Err(error) => result.next.push(hint(
                             &format!("funade add {name}"),
                             &format!("writing {} failed ({error}); try again", file.target),
                         )),
                     }
                 }
             }
-            [] => filled.next.push(hint(
+            [] => result.next.push(hint(
                 "funade add <stack>",
                 &format!(
-                    "write the Dockerfile and compose.yaml before pushing; the stacks are {}",
+                    "write the Dockerfile and compose.yaml before pushing; available stacks: {}",
                     names().join(", ")
                 ),
             )),
-            found => filled.next.extend(found.iter().map(|name| {
+            detected => result.next.extend(detected.iter().map(|name| {
                 hint(
                     &format!("funade add {name}"),
                     &format!(
@@ -1056,37 +1056,37 @@ pub fn fill_missing(root: &Path, domain: &mut dyn FnMut() -> Option<String>) -> 
             .and_then(|name| fs::read_to_string(root.join(name)).ok())
             .map(|text| routed_services(&text))
             .unwrap_or_default();
-        let chosen = match routed.as_slice() {
+        let selected_domain = match routed.as_slice() {
             [_] => domain().filter(|domain| valid_domain(domain)),
             _ => None,
         };
-        match (routed.as_slice(), chosen) {
+        match (routed.as_slice(), selected_domain) {
             ([service], Some(domain)) => {
                 match fs::write(root.join(CADDYFILE), caddyfile(&domain, service)) {
                     Ok(()) => {
-                        filled.steps.push(step("proxy", CADDYFILE, "created"));
+                        result.steps.push(step("proxy", CADDYFILE, "created"));
                         created.push(CADDYFILE.into());
                     }
-                    Err(error) => filled.next.push(hint(
+                    Err(error) => result.next.push(hint(
                         &format!("funade add {PROXY} --domain {domain}"),
                         &format!("writing the Caddyfile failed ({error}); try again"),
                     )),
                 }
             }
             ([], _) => {}
-            _ => filled.next.push(hint(
+            _ => result.next.push(hint(
                 &format!("funade add {PROXY} --domain {EXAMPLE_DOMAIN}"),
-                "route a domain to the web service; ask the person for the domain, and point its DNS at the server",
+                "route a domain to the web service (its DNS must point at the server)",
             )),
         }
     }
     if !created.is_empty() {
-        filled.next.push(commit_hint(&created));
+        result.next.push(commit_hint(&created));
     }
-    filled
+    result
 }
 
-pub fn ask_domain(interactive: bool) -> Option<String> {
+pub fn prompt_domain(interactive: bool) -> Option<String> {
     if !interactive {
         return None;
     }

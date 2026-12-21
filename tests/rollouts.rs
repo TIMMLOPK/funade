@@ -8,7 +8,7 @@ use funade::model::Action::{Admit, Build, Confirm, Evict, Reject, Replace, Retir
 use funade::model::Jobs::{Run, Skip};
 use funade::model::{Reason, Sha, Verdict};
 use funade::ports::{Clock, PortError};
-use funade::sim::{Behaviour, Sim};
+use funade::sim::{Behavior, Sim};
 
 fn running(sim: &Sim) -> Vec<Sha> {
     sim.world().instances.keys().cloned().collect()
@@ -32,7 +32,7 @@ fn serving_a() -> Sim {
 }
 
 #[test]
-fn first_deploy_replaces_in_place_services_then_starts_admits_and_confirms() {
+fn deploy_initial_release_sequence() {
     let sim = Sim::new();
     let a = sha("a");
     let steps = settle(&engine(&sim), &sim, &a);
@@ -50,7 +50,7 @@ fn first_deploy_replaces_in_place_services_then_starts_admits_and_confirms() {
 }
 
 #[test]
-fn old_release_stays_up_through_the_soak_window_then_retires() {
+fn deploy_keeps_previous_release_through_soak_then_retires() {
     let sim = serving_a();
     let (a, b) = (sha("a"), sha("b"));
     let engine = engine(&sim);
@@ -71,10 +71,10 @@ fn old_release_stays_up_through_the_soak_window_then_retires() {
 }
 
 #[test]
-fn release_that_never_gets_healthy_takes_no_traffic_and_is_not_retried() {
+fn deploy_unhealthy_release_keeps_old_traffic_and_skips_retry() {
     let sim = serving_a();
     let (a, b) = (sha("a"), sha("b"));
-    sim.script(&b, Behaviour::NeverHealthy);
+    sim.script(&b, Behavior::NeverHealthy);
     let engine = engine(&sim);
 
     let failed = Outcome::Failed {
@@ -101,10 +101,10 @@ fn release_that_never_gets_healthy_takes_no_traffic_and_is_not_retried() {
 }
 
 #[test]
-fn release_that_exits_fails_to_start() {
+fn deploy_exiting_release_fails_start() {
     let sim = serving_a();
     let b = sha("b");
-    sim.script(&b, Behaviour::Exits);
+    sim.script(&b, Behavior::Exits);
     let outcome = engine(&sim).deploy(&b).unwrap();
     assert!(matches!(
         outcome,
@@ -117,10 +117,10 @@ fn release_that_exits_fails_to_start() {
 }
 
 #[test]
-fn failed_build_touches_nothing() {
+fn deploy_build_failure_leaves_running_state_untouched() {
     let sim = serving_a();
     let b = sha("b");
-    sim.script(&b, Behaviour::BuildFails);
+    sim.script(&b, Behavior::BuildFails);
     let steps = settle(&engine(&sim), &sim, &b);
     assert_eq!(steps, [Build(b.clone())]);
     assert_eq!(
@@ -130,10 +130,10 @@ fn failed_build_touches_nothing() {
 }
 
 #[test]
-fn release_that_breaks_while_soaking_hands_traffic_back_first() {
+fn deploy_soak_failure_restores_previous_traffic_first() {
     let sim = serving_a();
     let (a, b) = (sha("a"), sha("b"));
-    sim.script(&b, Behaviour::BreaksAfter(Duration::from_secs(60)));
+    sim.script(&b, Behavior::BreaksAfter(Duration::from_secs(60)));
     let engine = engine(&sim);
 
     assert!(matches!(engine.deploy(&b).unwrap(), Outcome::Live { .. }));
@@ -152,7 +152,7 @@ fn release_that_breaks_while_soaking_hands_traffic_back_first() {
 }
 
 #[test]
-fn rollback_puts_the_old_release_back_without_running_its_jobs() {
+fn rollback_restores_previous_release_without_rerunning_jobs() {
     let sim = serving_a();
     let (a, b) = (sha("a"), sha("b"));
     let engine = engine(&sim);
@@ -173,7 +173,7 @@ fn rollback_puts_the_old_release_back_without_running_its_jobs() {
 }
 
 #[test]
-fn rollback_during_the_soak_window_moves_traffic_in_one_step() {
+fn rollback_during_soak_switches_traffic_immediately() {
     let sim = serving_a();
     let (a, b) = (sha("a"), sha("b"));
     let engine = engine(&sim);
@@ -190,7 +190,7 @@ fn rollback_during_the_soak_window_moves_traffic_in_one_step() {
 }
 
 #[test]
-fn push_during_the_soak_window_waits_for_the_verdict() {
+fn deploy_during_soak_waits_for_verdict() {
     let sim = serving_a();
     let (a, b, c) = (sha("a"), sha("b"), sha("c"));
     let engine = engine(&sim);
@@ -213,10 +213,10 @@ fn push_during_the_soak_window_waits_for_the_verdict() {
 }
 
 #[test]
-fn worker_that_crashes_fails_the_release_before_anything_routed_starts() {
+fn deploy_crashing_worker_fails_before_starting_routed_services() {
     let sim = serving_a();
     let (a, b) = (sha("a"), sha("b"));
-    sim.script(&b, Behaviour::WorkerCrashes);
+    sim.script(&b, Behavior::WorkerCrashes);
 
     let steps = settle(&engine(&sim), &sim, &b);
     assert_eq!(
@@ -233,10 +233,10 @@ fn worker_that_crashes_fails_the_release_before_anything_routed_starts() {
 }
 
 #[test]
-fn failed_migration_fails_the_release_and_the_old_services_come_back() {
+fn deploy_failed_migration_restores_previous_in_place_services() {
     let sim = serving_a();
     let (a, b) = (sha("a"), sha("b"));
-    sim.script(&b, Behaviour::JobFails);
+    sim.script(&b, Behavior::JobFails);
 
     let outcome = engine(&sim).deploy(&b).unwrap();
     assert!(matches!(
@@ -250,7 +250,7 @@ fn failed_migration_fails_the_release_and_the_old_services_come_back() {
 }
 
 #[test]
-fn deploy_that_does_not_change_the_in_place_services_leaves_them_running() {
+fn deploy_skips_in_place_replace_when_unchanged() {
     let sim = Sim::new();
     let (a, b) = (sha("a"), sha("b"));
     sim.world().same_in_place.extend([a.clone(), b.clone()]);
@@ -272,7 +272,7 @@ fn deploy_that_does_not_change_the_in_place_services_leaves_them_running() {
 }
 
 #[test]
-fn release_is_not_blamed_for_a_database_it_did_not_touch() {
+fn deploy_stalls_without_blaming_release_when_unchanged_db_is_down() {
     let sim = Sim::new();
     let (a, b) = (sha("a"), sha("b"));
     sim.world().same_in_place.extend([a.clone(), b.clone()]);
@@ -293,7 +293,7 @@ fn release_is_not_blamed_for_a_database_it_did_not_touch() {
 }
 
 #[test]
-fn unreachable_runtime_is_an_error_and_blames_no_release() {
+fn deploy_unreachable_runtime_errors_without_blaming_release() {
     let sim = serving_a();
     sim.world().runtime_down = true;
     let result = engine(&sim).step(&sha("b"));
@@ -302,10 +302,10 @@ fn unreachable_runtime_is_an_error_and_blames_no_release() {
 }
 
 #[test]
-fn live_release_that_dies_after_passing_stalls_a_deploy_of_itself() {
+fn deploy_stalls_when_redeploying_already_live_unhealthy_release() {
     let sim = serving_a();
     let a = sha("a");
-    sim.script(&a, Behaviour::NeverHealthy);
+    sim.script(&a, Behavior::NeverHealthy);
     let outcome = engine(&sim).deploy(&a).unwrap();
     assert_eq!(
         outcome,
@@ -325,7 +325,7 @@ fn in_place_only(sim: &Sim, shas: &[&Sha]) {
 }
 
 #[test]
-fn app_where_nothing_takes_traffic_goes_live_through_the_in_place_gate() {
+fn deploy_in_place_only_app_succeeds() {
     let sim = Sim::new();
     let (a, b) = (sha("a"), sha("b"));
     in_place_only(&sim, &[&a, &b]);
@@ -359,13 +359,13 @@ fn app_where_nothing_takes_traffic_goes_live_through_the_in_place_gate() {
 }
 
 #[test]
-fn app_where_nothing_takes_traffic_goes_back_when_its_worker_crashes() {
+fn deploy_in_place_only_app_rolls_back_on_worker_crash() {
     let sim = Sim::new();
     let (a, b) = (sha("a"), sha("b"));
     in_place_only(&sim, &[&a, &b]);
     let engine = engine(&sim);
     settle(&engine, &sim, &a);
-    sim.script(&b, Behaviour::WorkerCrashes);
+    sim.script(&b, Behavior::WorkerCrashes);
 
     let outcome = engine.deploy(&b).unwrap();
     assert_eq!(
@@ -382,10 +382,10 @@ fn app_where_nothing_takes_traffic_goes_back_when_its_worker_crashes() {
 }
 
 #[test]
-fn proxy_that_refuses_a_release_blames_it_and_keeps_the_live_one() {
+fn deploy_router_rejection_fails_release_and_keeps_live() {
     let sim = serving_a();
     let (a, b) = (sha("a"), sha("b"));
-    sim.script(&b, Behaviour::RouteFails);
+    sim.script(&b, Behavior::RouteFails);
     let outcome = engine(&sim).deploy(&b).unwrap();
     assert_eq!(
         outcome,
@@ -399,7 +399,7 @@ fn proxy_that_refuses_a_release_blames_it_and_keeps_the_live_one() {
 }
 
 #[test]
-fn proxy_that_is_down_is_an_error_and_blames_no_release() {
+fn deploy_router_down_errors_without_blaming_release() {
     let sim = serving_a();
     let b = sha("b");
     sim.world().router_down = true;

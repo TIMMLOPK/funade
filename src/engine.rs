@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::model::{Action, Jobs, Policy, Reason, Seen, Sha, Verdict};
+use crate::model::{Action, Jobs, ObservedState, Policy, Reason, Sha, Verdict};
 use crate::ports::{PortError, Ports, Result};
 use crate::reconcile::next;
 
@@ -39,7 +39,7 @@ impl Engine {
         &self.ports
     }
 
-    pub fn observe(&self, want: &Sha) -> Result<Seen> {
+    pub fn observe(&self, want: &Sha) -> Result<ObservedState> {
         let Ports {
             releases,
             runtime,
@@ -56,7 +56,7 @@ impl Engine {
             .chain([want])
             .cloned()
             .collect();
-        let mut seen = Seen {
+        let mut state = ObservedState {
             built: releases.built()?,
             in_place: runtime.in_place(&relevant, now)?,
             instances,
@@ -64,13 +64,13 @@ impl Engine {
             verdicts: ledger.verdicts()?,
         };
         let candidates: BTreeSet<Sha> = routed.into_iter().chain([want.clone()]).collect();
-        seen.stand_in_for(&releases.in_place_only(&candidates)?);
-        Ok(seen)
+        state.stand_in_for(&releases.in_place_only(&candidates)?);
+        Ok(state)
     }
 
     pub fn step(&self, want: &Sha) -> Result<Action> {
-        let seen = self.observe(want)?;
-        let action = next(want, &seen, self.ports.clock.now(), &self.policy);
+        let state = self.observe(want)?;
+        let action = next(want, &state, self.ports.clock.now(), &self.policy);
         self.apply(&action)?;
         Ok(action)
     }
@@ -110,15 +110,15 @@ impl Engine {
         let patience = self.policy.gate_timeout + self.policy.soak;
         let mut idle_since = None;
         loop {
-            let seen = self.observe(want)?;
+            let state = self.observe(want)?;
             let now = clock.now();
-            let action = next(want, &seen, now, &self.policy);
-            let live = seen.routed.clone();
+            let action = next(want, &state, now, &self.policy);
+            let live = state.routed.clone();
 
-            if live.as_ref() == Some(want) && seen.healthy(want) && !seen.failed(want) {
+            if live.as_ref() == Some(want) && state.healthy(want) && !state.failed(want) {
                 return Ok(Outcome::Live {
                     sha: want.clone(),
-                    settled: seen.passed(want),
+                    settled: state.passed(want),
                 });
             }
             if action != Action::Nothing {
@@ -126,7 +126,7 @@ impl Engine {
                 self.apply(&action)?;
                 continue;
             }
-            if let Some(Verdict::Failed(reason)) = seen.verdict(want) {
+            if let Some(Verdict::Failed(reason)) = state.verdict(want) {
                 return Ok(Outcome::Failed {
                     sha: want.clone(),
                     reason,

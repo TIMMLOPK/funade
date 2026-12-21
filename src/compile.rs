@@ -74,7 +74,7 @@ fn manifest_file(release: &Release) -> File {
     let manifest = Manifest {
         services: release.services.clone(),
     };
-    let mut contents = serde_json::to_string_pretty(&manifest).expect("a manifest serialises");
+    let mut contents = serde_json::to_string_pretty(&manifest).expect("manifest serialization failed");
     contents.push('\n');
     File {
         path: RELEASE_FILE.into(),

@@ -108,7 +108,7 @@ mod tests {
     }
 
     #[test]
-    fn write_atomic_replaces_the_whole_file_and_leaves_no_partial() {
+    fn write_atomic_replaces_file_cleanly() {
         let dir = scratch("write");
         let file = dir.join("deep").join("out.log");
         write_atomic(&file, "first").unwrap();
@@ -122,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn a_swap_can_be_finished_or_undone() {
+    fn swap_commits_and_rolls_back() {
         let dir = scratch("swap");
         let (next, live, trash) = (dir.join("next"), dir.join("live"), dir.join("trash"));
         folder_with(&live, "old");
@@ -141,7 +141,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_swap_has_nothing_to_put_back() {
+    fn initial_swap_rollback_removes_new_dir() {
         let dir = scratch("first");
         let (next, live, trash) = (dir.join("next"), dir.join("live"), dir.join("trash"));
         folder_with(&next, "new");

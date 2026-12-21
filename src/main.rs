@@ -78,8 +78,8 @@ fn run(cli: &Cli) -> Result<Output, Failure> {
         return Ok(servers::run(cli, here, !cli.json));
     }
     let interactive = remote::interactive();
-    match remote::find(cli, here, interactive) {
-        Ok(Some(found)) => return Ok(remote::forward(cli, &found, here, interactive)),
+    match remote::resolve_target(cli, here, interactive) {
+        Ok(Some(target)) => return Ok(remote::forward(cli, &target, here, interactive)),
         Ok(None) => {}
         Err(output) => return Ok(output),
     }

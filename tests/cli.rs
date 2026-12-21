@@ -6,7 +6,7 @@ use funade::command::{logs, rollback, rollback_target};
 use funade::contract::Code;
 use funade::engine::Outcome;
 use funade::model::Sha;
-use funade::sim::{Behaviour, Sim};
+use funade::sim::{Behavior, Sim};
 use serde_json::json;
 use std::path::Path;
 
@@ -19,9 +19,9 @@ fn deployed(sim: &Sim, releases: &[&str]) {
 }
 
 #[test]
-fn rollback_goes_to_the_last_release_that_passed_and_skips_failures() {
+fn rollback_picks_last_passed_release_skipping_failures() {
     let sim = Sim::new();
-    sim.script(&sha("b"), Behaviour::NeverHealthy);
+    sim.script(&sha("b"), Behavior::NeverHealthy);
     deployed(&sim, &["a", "b", "c"]);
     let engine = engine(&sim);
 
@@ -29,7 +29,7 @@ fn rollback_goes_to_the_last_release_that_passed_and_skips_failures() {
 }
 
 #[test]
-fn rollback_after_a_rollback_and_a_new_deploy_returns_to_what_was_live() {
+fn rollback_after_rollback_and_deploy_targets_previous_live() {
     let sim = Sim::new();
     deployed(&sim, &["a", "b"]);
     let engine = engine(&sim);
@@ -45,9 +45,9 @@ fn rollback_after_a_rollback_and_a_new_deploy_returns_to_what_was_live() {
 }
 
 #[test]
-fn rollback_to_a_release_that_failed_is_refused_and_names_the_choices() {
+fn rollback_refuses_failed_or_missing_release() {
     let sim = Sim::new();
-    sim.script(&sha("b"), Behaviour::NeverHealthy);
+    sim.script(&sha("b"), Behavior::NeverHealthy);
     deployed(&sim, &["a", "b"]);
     let engine = engine(&sim);
 
@@ -67,7 +67,7 @@ fn rollback_to_a_release_that_failed_is_refused_and_names_the_choices() {
 }
 
 #[test]
-fn rollback_takes_a_shortened_commit_when_it_names_one_release() {
+fn rollback_accepts_unique_sha_prefix() {
     let sim = Sim::new();
     deployed(&sim, &["3f9a1c0aa", "3f9b77e01", "81c2d4e55"]);
     let engine = engine(&sim);
@@ -82,9 +82,9 @@ fn rollback_takes_a_shortened_commit_when_it_names_one_release() {
 }
 
 #[test]
-fn logs_of_a_failed_release_outlive_its_containers() {
+fn logs_for_failed_release_survive_eviction() {
     let sim = Sim::new();
-    sim.script(&sha("b"), Behaviour::NeverHealthy);
+    sim.script(&sha("b"), Behavior::NeverHealthy);
     deployed(&sim, &["a", "b"]);
     let engine = engine(&sim);
     assert!(!sim.world().instances.contains_key(&sha("b")));
@@ -102,7 +102,7 @@ fn logs_of_a_failed_release_outlive_its_containers() {
 }
 
 #[test]
-fn logs_default_to_the_live_release_and_point_past_an_empty_error_search() {
+fn logs_default_to_live_release_and_hint_on_empty_error_filter() {
     let sim = Sim::new();
     deployed(&sim, &["a"]);
     let engine = engine(&sim);
@@ -118,9 +118,9 @@ fn logs_default_to_the_live_release_and_point_past_an_empty_error_search() {
 }
 
 #[test]
-fn logs_of_a_failed_build_are_its_build_output() {
+fn logs_build_flag_returns_build_output() {
     let sim = Sim::new();
-    sim.script(&sha("a"), Behaviour::BuildFails);
+    sim.script(&sha("a"), Behavior::BuildFails);
     let engine = engine(&sim);
     engine.deploy(&sha("a")).unwrap();
 
@@ -133,7 +133,7 @@ fn logs_of_a_failed_build_are_its_build_output() {
 }
 
 #[test]
-fn logs_refuse_what_is_not_there() {
+fn logs_refuse_missing_release_or_service() {
     let sim = Sim::new();
     let engine = engine(&sim);
     assert_eq!(
@@ -152,7 +152,7 @@ fn logs_refuse_what_is_not_there() {
 }
 
 #[test]
-fn binary_without_a_config_says_so_as_json() {
+fn status_without_config_returns_not_configured_json() {
     let outside_any_repo = Path::new(env!("CARGO_TARGET_TMPDIR")).join("outside-any-repo");
     std::fs::create_dir_all(&outside_any_repo).unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_funade"))
