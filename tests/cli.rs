@@ -8,6 +8,7 @@ use funade::engine::Outcome;
 use funade::model::Sha;
 use funade::sim::{Behaviour, Sim};
 use serde_json::json;
+use std::path::Path;
 
 fn deployed(sim: &Sim, releases: &[&str]) {
     let engine = engine(sim);
@@ -152,12 +153,14 @@ fn logs_refuse_what_is_not_there() {
 
 #[test]
 fn binary_without_a_config_says_so_as_json() {
+    let outside_any_repo = Path::new(env!("CARGO_TARGET_TMPDIR")).join("outside-any-repo");
+    std::fs::create_dir_all(&outside_any_repo).unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_funade"))
-        .arg("status")
+        .args(["status", "--json"])
         .env("FUNADE_CONFIG", "/nonexistent/funade.json")
         .env("GIT_CEILING_DIRECTORIES", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("FUNADE_SERVER")
-        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .current_dir(&outside_any_repo)
         .output()
         .unwrap();
     assert!(!output.status.success());

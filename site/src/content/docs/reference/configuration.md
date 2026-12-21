@@ -1,9 +1,15 @@
 ---
-title: Configuration
-description: Settings available in /etc/funade/config.json.
+title: Server settings
+description: The settings file on your server, and what Funade remembers on your computer.
 ---
 
-Funade reads its settings from `/etc/funade/config.json` (or the path in `FUNADE_CONFIG`). `funade init` creates this file for you. If you edit it later—for example, to add a `staging` environment or adjust timeouts—restart the background service with `systemctl restart funade`.
+Funade keeps its settings in one file on the server: `/etc/funade/config.json`. `funade init` writes it for you, so you only need to open it if you want to add a stage or change a timing. After you edit it, restart the background service so it picks up the change:
+
+```sh
+sudo systemctl restart funade
+```
+
+Here's what `init` writes for an app called `shop`:
 
 ```json
 {
@@ -20,36 +26,36 @@ Funade reads its settings from `/etc/funade/config.json` (or the path in `FUNADE
 }
 ```
 
-## Settings
+## What each setting does
 
-| Field | Required | What it does |
+| Setting | Needed? | What it does |
 | --- | --- | --- |
-| `app` | yes | Your app's name (lowercase letters, numbers, and hyphens). |
-| `repo` | yes | Path to the Git repository on your server. |
-| `remote` | no | Git remote to pull updates from (like `origin`). Leave this out if you deploy by running `git push` directly to your server. |
-| `proxy.dir` | yes | Folder where Funade writes Caddy route files. |
-| `proxy.container` | yes | Name of the Caddy Docker container. |
-| `proxy.network` | no | Docker network shared by Caddy and your web services (default: `funade-edge`). |
-| `stages` | yes | Your environments (like `prod` or `staging`) and which Git `branch` each one deploys. |
-| `root` | no | Where Funade stores release history and logs (default: `/var/lib/funade`). |
-| `policy` | no | Custom timeouts and intervals, in seconds (see below). |
+| `app` | Yes | Your app's name. Lowercase letters, numbers and dashes. |
+| `repo` | Yes | Where the Git repo lives on the server. |
+| `remote` | No | A Git remote the server should pull new commits from, like `origin`. Leave it out if you deploy by pushing straight to the server. |
+| `proxy.dir` | Yes | The folder where Funade writes Caddy's settings. |
+| `proxy.container` | Yes | The name of the Caddy container. |
+| `proxy.network` | No | The Docker network Caddy and your web services share. Default: `funade-edge`. |
+| `stages` | Yes | Each stage, and the Git `branch` it deploys. |
+| `root` | No | Where Funade keeps its history of versions and their logs. Default: `/var/lib/funade`. |
+| `policy` | No | Timings, described below. |
 
-Funade will warn you with `not_configured` if the file contains any unknown fields, so typos are caught right away.
+If the file has a setting Funade doesn't recognise, it stops and tells you, so a typo can't go unnoticed.
 
-## The server, on your machine
+To add a staging stage on the same server, add it under `stages`:
 
-The config file above lives on the server. On your own machine, Funade remembers only which server runs each stage, and which branch the stage follows, in your clone's `.git/config`:
-
-```sh
-git config funade.prod.server root@203.0.113.7
-git config funade.prod.branch main
-git config funade.staging.server root@198.51.100.4
-git config funade.staging.branch develop
+```json
+"stages": {
+  "prod": { "branch": "main" },
+  "staging": { "branch": "develop" }
+}
 ```
 
-`funade init --server` sets these for you. On `develop`, commands go to the staging server, and on `main` they go to prod. To use one server for every stage that has none of its own, set `funade.server`. These settings are never committed or pushed, so each clone sets them once. `--server` and the `FUNADE_SERVER` environment variable override them for one command. Funade stores no passwords or keys of its own: logging in is up to your `ssh`, your keys and `~/.ssh/config`. When the server refuses your keys, `init` in a terminal can copy the server's key file into `~/.ssh` and add a `Host` entry for it, once you agree. `funade servers` shows what each stage's server resolves to and whether logging in works.
+You can also point the file somewhere else with the `FUNADE_CONFIG` environment variable.
 
-## Timeouts & intervals (`policy`)
+## Timings
+
+All in seconds:
 
 ```json
 {
@@ -62,9 +68,26 @@ git config funade.staging.branch develop
 }
 ```
 
-| Field | Default | What it controls |
+| Setting | Default | What it controls |
 | --- | --- | --- |
-| `gate_timeout` | `120` s | How long to wait for a new release to pass its health check before giving up. |
-| `soak` | `300` s | How long to keep the old version running after going live as an automatic fallback. |
-| `tick` | `2` s | How often Funade checks for work when idle (must be at least `1`). |
-| `fetch` | `60` s | How often `funade daemon` pulls from `remote` (if configured). |
+| `gate_timeout` | `120` | How long a new version has to pass its health check before Funade gives up on it. |
+| `soak` | `300` | How long the old version keeps running after the new one goes live, ready to switch back to. |
+| `tick` | `2` | How often Funade checks whether there's something to do. At least `1`. |
+| `fetch` | `60` | How often the background service pulls from `remote`, if you set one. |
+
+## What's remembered on your computer
+
+Your computer doesn't need a settings file. Funade only remembers which server each stage lives on, and which branch it follows, in your repo's `.git/config`:
+
+```sh
+git config funade.prod.server root@203.0.113.7
+git config funade.prod.branch main
+git config funade.staging.server root@198.51.100.4
+git config funade.staging.branch develop
+```
+
+`funade init` sets these for you. With the settings above, commands go to the staging server while you're on `develop`, and to the prod server while you're on `main`. If you want one server for every stage, set `funade.server` instead.
+
+`.git/config` is never committed or pushed, so each copy of the repo sets this up once. `funade servers` shows what's remembered and checks that each server still lets you log in.
+
+Funade doesn't store passwords or keys. Logging in is entirely up to `ssh`, your keys and your `~/.ssh/config`.

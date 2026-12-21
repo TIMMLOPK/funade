@@ -1,5 +1,6 @@
 use std::env;
 use std::fs;
+use std::os::unix::fs::{MetadataExt, lchown};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -29,6 +30,38 @@ pub struct Setup {
     pub proxy: Proxy,
     pub binary: PathBuf,
     pub unit: PathBuf,
+    pub owner: Option<Owner>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Owner {
+    pub name: String,
+    pub uid: u32,
+    pub gid: u32,
+}
+
+impl Owner {
+    pub fn from_sudo(user: Option<&str>, uid: Option<&str>, gid: Option<&str>) -> Option<Owner> {
+        let uid: u32 = uid?.trim().parse().ok()?;
+        let gid: u32 = gid?.trim().parse().ok()?;
+        if uid == 0 {
+            return None;
+        }
+        let name = user
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map_or_else(|| uid.to_string(), str::to_owned);
+        Some(Owner { name, uid, gid })
+    }
+
+    fn of_sudo() -> Option<Owner> {
+        let var = |name: &str| env::var(name).ok();
+        Owner::from_sudo(
+            var("SUDO_USER").as_deref(),
+            var("SUDO_UID").as_deref(),
+            var("SUDO_GID").as_deref(),
+        )
+    }
 }
 
 impl Setup {
@@ -50,6 +83,7 @@ impl Setup {
             },
             binary: BINARY.into(),
             unit: UNIT.into(),
+            owner: Owner::of_sudo(),
         }
     }
 
@@ -148,6 +182,11 @@ pub fn run_on(setup: &Setup, system: &dyn System) -> Result<Reply<Initialised>, 
     let binary = done("binary", &setup.binary, binary);
     let repo = make_repo(setup)?;
     done("repo", &setup.repo, repo);
+    if let Some(owner) = &setup.owner {
+        let change = own(&setup.repo, owner)?;
+        let at = PathBuf::from(format!("{} {}", setup.repo.display(), owner.name));
+        done("repo owner", &at, change);
+    }
     let config = match config_change {
         Change::Kept => Change::Kept,
         _ => put(&setup.config, &setup.config_text())?,
@@ -190,9 +229,9 @@ pub fn run_on(setup: &Setup, system: &dyn System) -> Result<Reply<Initialised>, 
     done("daemon", Path::new(&service), daemon);
 
     let remote = format!("{}:{}", system.address(), setup.repo.display());
-    let hint = |cmd: String, why: &str| Hint {
+    let hint = |cmd: String, reason: &str| Hint {
         cmd,
-        why: why.into(),
+        reason: reason.into(),
     };
     Ok(Reply {
         ok: true,
@@ -259,7 +298,7 @@ fn install_binary(setup: &Setup, system: &dyn System) -> Result<Change, Failure>
 fn make_repo(setup: &Setup) -> Result<Change, Failure> {
     let repo = &setup.repo;
     if repo.exists() {
-        return match run("git", &["rev-parse", "--git-dir"], repo) {
+        return match crate::host::git(repo, &["rev-parse", "--git-dir"]) {
             Ok(_) => Ok(Change::Kept),
             Err(_) => Err(Failure::refused(format!(
                 "{} exists and is not a git repository",
@@ -273,6 +312,28 @@ fn make_repo(setup: &Setup) -> Result<Change, Failure> {
     let head = format!("--initial-branch={}", setup.branch);
     run("git", &["init", "--quiet", "--bare", &head, &path], parent)?;
     Ok(Change::Created)
+}
+
+pub fn own(path: &Path, owner: &Owner) -> Result<Change, Failure> {
+    let mut changed = false;
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let meta = fs::symlink_metadata(&path).map_err(|e| io(&path, e))?;
+        if meta.uid() != owner.uid || meta.gid() != owner.gid {
+            lchown(&path, Some(owner.uid), Some(owner.gid)).map_err(|e| io(&path, e))?;
+            changed = true;
+        }
+        if meta.is_dir() {
+            for entry in fs::read_dir(&path).map_err(|e| io(&path, e))? {
+                pending.push(entry.map_err(|e| io(&path, e))?.path());
+            }
+        }
+    }
+    Ok(if changed {
+        Change::Updated
+    } else {
+        Change::Kept
+    })
 }
 
 fn put(path: &Path, text: &str) -> Result<Change, Failure> {

@@ -9,7 +9,7 @@ use crate::release::CompileError;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Hint {
     pub cmd: String,
-    pub why: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -74,24 +74,24 @@ impl Failure {
             Some(sha) => format!("funade logs --release {sha} {flag}"),
             None => format!("funade logs {flag}"),
         };
-        let hint = |cmd: String, why: &str| Hint {
+        let hint = |cmd: String, reason: &str| Hint {
             cmd,
-            why: why.into(),
+            reason: reason.into(),
         };
-        let status = |why: &str| hint("funade status".into(), why);
+        let status = |reason: &str| hint("funade status".into(), reason);
         match self.code {
             Code::BuildFailed => vec![hint(logs("--build"), "read the build error")],
             Code::StartFailed => vec![hint(logs("--errors"), "see why it exited")],
             Code::HealthFailed => vec![
                 hint(logs("--errors"), "see why the health check never passed"),
-                status("confirm the previous release still takes traffic"),
+                status("check your visitors are still on the previous version"),
             ],
             Code::SoakFailed => vec![
-                hint(logs("--errors"), "see what broke after it took traffic"),
-                status("confirm traffic went back to the previous release"),
+                hint(logs("--errors"), "see what broke after it went live"),
+                status("check your visitors are back on the previous version"),
             ],
-            Code::Stalled => vec![status("see which release or in-place service is unhealthy")],
-            Code::Unavailable => vec![status("check again once Docker and the proxy are up")],
+            Code::Stalled => vec![status("see which service is unhealthy")],
+            Code::Unavailable => vec![status("check again once Docker and Caddy are running")],
             Code::Invalid => vec![hint(
                 "funade plan".into(),
                 "check the fix compiles before deploying it",
@@ -167,7 +167,7 @@ pub fn deploy(outcome: Outcome) -> Reply<Deploy> {
             } else {
                 vec![Hint {
                     cmd: "funade status".into(),
-                    why: "check it settles when the soak window ends".into(),
+                    reason: "the previous version stays up as a fallback for a few minutes; check it is still healthy after that".into(),
                 }]
             };
             return Reply {
@@ -315,7 +315,7 @@ pub fn logs(
         let service = service.map(|s| format!(" {s}")).unwrap_or_default();
         vec![Hint {
             cmd: format!("funade logs{service} --release {release}"),
-            why: "no line looked like an error; read all of them".into(),
+            reason: "no line looked like an error; read all of them".into(),
         }]
     } else {
         vec![]

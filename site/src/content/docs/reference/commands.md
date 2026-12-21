@@ -1,49 +1,57 @@
 ---
 title: Commands
-description: All Funade CLI commands and flags.
+description: Every Funade command and option.
 ---
 
-## Where commands run
-
-Every command works the same from your own machine and on the server. From your machine, Funade runs the command on the server over your `ssh` and prints the server's reply. It picks the server in this order:
-
-1. `--server user@host`
-2. The `FUNADE_SERVER` environment variable
-3. This machine, if it is a Funade server (it has `/etc/funade/config.json`)
-4. The server remembered for the stage in `.git/config` (`funade.<stage>.server`, saved by `funade init`), then `funade.server` if you set one for every stage
-5. In a terminal, Funade asks. An agent gets a `not_configured` reply instead.
-
-The stage is `--stage` if you give it. Otherwise it's the remembered stage that follows the branch you have checked out, or the only stage remembered. If several stages are remembered and none follows your branch, Funade asks you to pick one with `--stage` instead of guessing a server.
+Every command works the same way whether you run it on your own computer or on the server. On your computer, Funade runs the command on the server over SSH and shows you the answer.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `funade init <app>` | Sets up your server for an app (installs `funade`, creates the Git repo and config, starts Caddy and the background service). Safe to run again. From your machine, it also remembers the server and adds a `funade` git remote. |
-| `funade add <item>` | Copies the files of a registry item into this repository: a built-in stack (`static`, `node`, `python`, `go`, `rust`, `worker`), an item at an `https://` URL, a path to an item's JSON, or `@namespace/name`. `funade add proxy --domain <domain>` writes a `Caddyfile` for the service with a port. Runs on your machine only, never overwrites a file and never runs anything from the item. See [Registry items](/reference/registry/). |
-| `funade servers` | Lists the server of each stage remembered in this repository: the branch it follows, the host, user and key `ssh` uses for it, and whether logging in works. Runs on your machine only. Prints a table in a terminal and JSON otherwise; `ok` is false when any login fails. |
-| `funade deploy` | Builds and deploys the latest commit on the stage's branch, waiting until health checks finish. |
-| `funade status` | Shows what's currently live, what commit is on your branch, and container health. |
-| `funade logs [service]` | Shows recent logs for the live app (or just one service). |
-| `funade rollback [sha]` | Switches traffic back to a previous working release. Leaves out `<sha>` to pick the one before the current release. |
-| `funade daemon` | Runs in the background and automatically deploys new commits as they arrive. Runs on the server only; `init` starts it as a service. |
-| `funade plan` | Previews what a deploy would change *(coming soon—not implemented yet)*. |
+| `funade init <app>` | Sets up a server for your app: installs Funade there, creates the Git repo and settings, and starts Caddy and the background service. From your computer it also remembers the server and adds a `funade` Git remote. Safe to run again. |
+| `funade deploy` | Deploys the newest commit on your branch and waits until it's live or has failed. |
+| `funade status` | Shows what's live, whether it's the newest commit, what Funade is doing, and how healthy each version is. Changes nothing. |
+| `funade logs [service]` | Shows the recent logs of the live version, or of one service. |
+| `funade rollback [commit]` | Sends visitors back to an earlier version that worked. With no commit, it goes back to the one before. |
+| `funade add <item>` | Copies starter files into your repo: `static`, `node`, `python`, `go`, `rust` or `worker`, or `proxy` for a `Caddyfile`. It can also take a URL or `@namespace/name`; see [Starter file sources](/reference/registry/). Runs on your computer only and never overwrites a file. |
+| `funade servers` | Lists the server for each stage this repo knows about, how SSH reaches it, and whether logging in works. Runs on your computer only. |
+| `funade daemon` | The background service that deploys new commits. `init` starts it for you; you won't normally run it yourself. |
+| `funade plan` | Will show what a deploy would change. Not built yet. |
 
-## Flags
+Anywhere a command takes a commit, you can give the full hash or just the first few characters.
 
-| Flag | Used with | What it does |
+## Options for every command
+
+| Option | What it does |
+| --- | --- |
+| `--json` | Prints the answer as one JSON object instead of sentences. Useful for scripts and AI agents. Setting `FUNADE_JSON=1` does the same. See [JSON output](/reference/replies/). |
+| `--server <address>` | Uses this server instead of the one Funade remembered. Anything `ssh` accepts works: `user@host`, `ssh://user@host:2222`, or a name from `~/.ssh/config`. |
+| `--stage <name>` | Picks the stage to act on, like `prod` or `staging`. You only need it if you have more than one. |
+
+## Options for one command
+
+| Option | Command | What it does |
 | --- | --- | --- |
-| `--server <user@host>` | all | The server to act on over SSH. Any address `ssh` accepts: `user@host`, `ssh://user@host:2222`, or a `Host` alias. Overrides the remembered one. |
-| `--stage <name>` | all | Picks which stage to act on (like `prod` or `staging`). Only needed if you have more than one stage. With `init`, sets the initial stage name (default: `prod`). |
-| `--release <sha>` | `logs` | Reads logs from a specific release instead of the live one, including failed deploys that were cleaned up. |
-| `--errors` | `logs` | Only shows lines that look like errors. |
-| `--build` | `logs` | Shows Docker build output instead of app logs. |
-| `--domain <domain>` | `add proxy` | The domain that serves the app, or `:80` for plain HTTP on every address. |
-| `--service <name>` | `add proxy` | The Compose service to route. Found from `compose.yaml` when only one service has a port. |
-| `--dir <folder>` | `add` | For an app in a subfolder: puts the item's files in that folder. Compose files stay at the root, with their build contexts pointed at the folder. |
-| `--dry-run` | `add` | Writes nothing. The reply shows every file with its content, and any flagged setting. |
-| `--yes` | `add` | Writes an item that is not built in without asking. Use it only after a person has read the files. |
-| `--branch <name>` | `init` | Git branch to deploy from (default: `main`). |
-| `--repo <path>` | `init` | Path for the Git repo on your server (default: `/srv/git/<app>.git`). |
+| `--release <commit>` | `logs` | Shows the logs of another version, including one that failed and was cleaned up. |
+| `--errors` | `logs` | Shows only lines that look like errors. |
+| `--build` | `logs` | Shows the Docker build output instead of the app's logs. |
+| `--branch <name>` | `init` | The branch to deploy. Default: `main`. |
+| `--repo <path>` | `init` | Where the Git repo lives on the server. Default: `/srv/git/<app>.git`. |
+| `--domain <domain>` | `add proxy` | The domain your app lives on, or `:80` for plain HTTP on any address. |
+| `--service <name>` | `add proxy` | The service to send visitors to. Funade works it out if only one service has a port. |
+| `--dir <folder>` | `add` | For an app in a subfolder, like in a monorepo. The files go in that folder; `compose.yaml` stays at the root and builds from the folder. |
+| `--dry-run` | `add` | Shows every file and its contents without writing anything. |
+| `--yes` | `add` | Writes files from a source other than Funade's own without asking first. Only use it once someone has read them. |
 
-Anywhere Funade asks for a commit `<sha>`, you can pass either the full hash or a short unique prefix.
+## How Funade picks a server
+
+When you run a command on your computer, Funade decides which server to talk to in this order:
+
+1. The `--server` option, if you gave one.
+2. The `FUNADE_SERVER` environment variable.
+3. This machine, if it's a Funade server itself (it has `/etc/funade/config.json`).
+4. The server `funade init` remembered for the stage, in your repo's `.git/config`.
+5. If none of those, Funade asks you in a terminal. A script or agent gets an error instead, explaining how to name one.
+
+To pick the stage, Funade uses `--stage` if you gave it, and otherwise the stage that follows the branch you have checked out. If you have several stages and none follows your branch, it asks you to choose with `--stage` rather than guessing.

@@ -27,6 +27,7 @@ impl Run {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_funade"))
             .args(args)
             .env(VARIABLE, &self.world)
+            .env("FUNADE_JSON", "1")
             .current_dir(&self.repo)
             .output()
             .unwrap();

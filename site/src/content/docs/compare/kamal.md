@@ -20,7 +20,7 @@ Kamal and Funade both deploy Docker containers to servers you own, both wait for
 | **After going live** | Old container stops once the new one is healthy | Old containers keep running for 5 minutes; traffic switches back automatically if the new ones turn unhealthy |
 | **Rollback** | `kamal rollback <version>`, while the old image is still in the registry | `funade rollback` to any earlier release that passed |
 | **Migrations** | Usually a hook or a command you run as part of the deploy | A one-off Compose service the web service waits on |
-| **Output** | Human-readable logs | One JSON object per command, with suggested next steps |
+| **Output** | Human-readable logs | Plain sentences, or JSON with `--json`, with suggested next steps |
 | **Maturity** | Production-ready, used at 37signals | Early development |
 
 ## Choose Kamal if
@@ -36,11 +36,11 @@ Kamal and Funade both deploy Docker containers to servers you own, both wait for
 - You'd rather **not run a container registry**. Funade builds on the server from the commit you pushed.
 - You want deploys to **happen on push**, with no SSH keys or deploy tooling on each laptop or CI runner.
 - You want a **safety net after going live**, not just before: Funade watches the new release for 5 minutes and switches back on its own if it breaks.
-- You want **an AI agent or script to drive deploys**. Every command returns JSON and the next commands to run. See [Using Funade with agents](/guides/agents/).
+- You want **an AI agent or script to drive deploys**. Every command can answer in JSON with `--json`, including the next commands to run. See [Using an AI agent](/guides/agents/).
 
 ## Moving from Kamal
 
-- **Services:** turn your Kamal service and each accessory into a service in `compose.yaml`. Accessories like Postgres or Redis become in-place services with a volume. See [Docker Compose](/apps/docker/).
+- **Services:** turn your Kamal service and each accessory into a service in `compose.yaml`. Accessories like Postgres or Redis become in-place services with a volume. See [compose.yaml](/apps/docker/).
 - **Health check:** move the health path into a Docker `healthcheck` on the web service, for example `curl -f http://localhost:3000/up`.
-- **Proxy:** replace the `proxy` host settings with a `Caddyfile` block that imports `funade/web.caddy`. See [Caddy & routing](/apps/caddy/).
+- **Proxy:** replace the `proxy` host settings with a `Caddyfile` block that imports `funade/web.caddy`. See [Domains and HTTPS](/apps/caddy/).
 - **Secrets:** values from `.kamal/secrets` become environment variables on the server, listed under `environment:` for the service that reads them.

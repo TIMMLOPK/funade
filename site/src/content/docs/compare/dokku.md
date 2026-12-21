@@ -20,7 +20,7 @@ Dokku and Funade are the closest relatives here: both turn a Linux server into a
 | **Health gate** | Health checks in `app.json`, or a default wait after start | Each service's Docker `healthcheck` |
 | **After going live** | Old containers stop once the new ones pass | Old containers stay up for 5 minutes and traffic switches back automatically if the new ones turn unhealthy |
 | **Rollback** | Redeploy an earlier commit or image | `funade rollback` to any earlier release that passed |
-| **Output** | Human-readable text | One JSON object per command, with suggested next steps |
+| **Output** | Human-readable text | Plain sentences, or JSON with `--json`, with suggested next steps |
 | **Maturity** | Over ten years old, with a large plugin ecosystem | Early development |
 
 ## Choose Dokku if
@@ -35,12 +35,12 @@ Dokku and Funade are the closest relatives here: both turn a Linux server into a
 - You want your **setup in the repo**, not in commands someone ran on the server. Domains live in the `Caddyfile`, services in `compose.yaml`.
 - You want the **same files locally and in production**: `docker compose up` on your laptop runs the same stack.
 - You want **automatic rollback after going live**, not only a check before it.
-- You want **an AI agent or script to drive deploys**. Every command returns JSON and the next commands to run. See [Using Funade with agents](/guides/agents/).
+- You want **an AI agent or script to drive deploys**. Every command can answer in JSON with `--json`, including the next commands to run. See [Using an AI agent](/guides/agents/).
 
 ## Moving from Dokku
 
 - **Build:** if you use buildpacks, add a `Dockerfile`. The [framework guides](/apps/frameworks/) have starters for common stacks.
 - **Processes:** turn each `Procfile` entry into a service in `compose.yaml`. Workers that don't take web traffic are updated in place.
 - **Databases:** replace each plugin service with a Compose service and a volume, and move your data across with a dump and restore.
-- **Health checks:** move `app.json` checks into a Docker `healthcheck` on each web service. See [Docker Compose](/apps/docker/#health-checks).
+- **Health checks:** move `app.json` checks into a Docker `healthcheck` on each web service. See [compose.yaml](/apps/docker/#add-a-health-check).
 - **Domains and config:** turn `domains:add` into `Caddyfile` blocks, and `config:set` values into server environment variables listed under `environment:`.

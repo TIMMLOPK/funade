@@ -9,7 +9,7 @@ Funade deploys the app in this repository to a server its owner controls. A depl
 
 Run `funade` in this repository on the person's machine. It runs each command on the server over the person's SSH access and prints the server's reply. The server of each stage is remembered in `.git/config` (`funade.<stage>.server`), and commands go to the server of the stage whose branch is checked out. On a branch no stage follows, add `--stage <name>`; a `refused` reply lists the stages. `funade servers` lists every stage's server and whether SSH login to it works. If a reply is `not_configured` because no server is set, ask the person for the server's SSH address (like `root@203.0.113.7`) and run the `next` command with it. Never guess an address, and never type a password or passphrase: Funade logs in only with existing SSH keys. When a reply says the host key is unknown or changed, stop and tell the person; only they can check a server's fingerprint.
 
-Every command prints one JSON object. Read `ok`, then follow `next`.
+Always add `--json` to every `funade` command, or set `FUNADE_JSON=1` once for the session. Without it Funade prints sentences meant for people. With it, every command prints one JSON object. Read `ok`, then follow `next`.
 
 ## The reply
 
@@ -21,7 +21,7 @@ Every command prints one JSON object. Read `ok`, then follow `next`.
   "live": "81c2d4e…",
   "detail": "the release never passed its health check and took no traffic",
   "next": [
-    {"cmd": "funade logs --release 3f9a1c0… --errors", "why": "see why the health check never passed"}
+    {"cmd": "funade logs --release 3f9a1c0… --errors", "reason": "see why the health check never passed"}
   ]
 }
 ```

@@ -18,6 +18,16 @@ pub struct Cli {
     )]
     pub server: Option<String>,
 
+    #[arg(
+        long,
+        global = true,
+        env = "FUNADE_JSON",
+        action = clap::ArgAction::SetTrue,
+        value_parser = clap::builder::BoolishValueParser::new(),
+        help = "Print the reply as one JSON object instead of sentences, for scripts and agents"
+    )]
+    pub json: bool,
+
     #[arg(long, global = true, hide = true, value_name = "BRANCH")]
     pub caller_branch: Option<String>,
 

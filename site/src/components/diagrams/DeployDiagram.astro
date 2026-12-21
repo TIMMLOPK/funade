@@ -3,16 +3,16 @@ import Diagram from './Diagram.astro';
 
 const steps = [
 	{ n: 1, label: 'build' },
-	{ n: 2, label: 'start new' },
-	{ n: 3, label: 'health check' },
+	{ n: 2, label: 'start' },
+	{ n: 3, label: 'check' },
 	{ n: 4, label: 'switch' },
-	{ n: 5, label: 'soak 5 min' },
+	{ n: 5, label: 'keep old 5 min' },
 ];
 const x = (i: number) => 6 + i * 140;
 ---
 
-<Diagram caption="Nothing touches the live app until the new release is healthy.">
-	<svg viewBox="0 0 680 200" role="img" aria-label="Deploy steps: build, start new containers, health check, switch traffic, soak for 5 minutes. Users stay on the old release through the health check. A failed build or health check stops the deploy and leaves the live app untouched. If the new release turns unhealthy during the soak, traffic switches back to the old release.">
+<Diagram caption="Your live app isn't touched until the new version is healthy.">
+	<svg viewBox="0 0 680 200" role="img" aria-label="Deploy steps: build, start the new version, check its health, switch visitors over, keep the old version running for 5 minutes. Visitors stay on the old version until the health check passes. A failed build or health check stops the deploy and leaves the live app alone. If the new version becomes unhealthy in its first 5 minutes, visitors are moved back to the old version.">
 		<defs>
 			<marker id="ah-deploy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
 				<path class="dg-head" d="M0 0L10 5L0 10z"></path>
@@ -20,9 +20,9 @@ const x = (i: number) => 6 + i * 140;
 		</defs>
 
 		<path class="dg-line" d="M6 30V24H394V30"></path>
-		<text class="dg-m" x="200" y="16" text-anchor="middle">users on old release</text>
+		<text class="dg-m" x="200" y="16" text-anchor="middle">visitors on old version</text>
 		<path class="dg-line" d="M426 30V24H674V30"></path>
-		<text class="dg-m" x="550" y="16" text-anchor="middle">users on new release</text>
+		<text class="dg-m" x="550" y="16" text-anchor="middle">visitors on new version</text>
 
 		{
 			steps.map((s, i) => {
@@ -49,11 +49,11 @@ const x = (i: number) => 6 + i * 140;
 		<line class="dg-line dash" x1="340" y1="94" x2="340" y2="142" marker-end="url(#ah-deploy)"></line>
 		<text class="dg-m" x="348" y="122">fails</text>
 		<rect class="dg-box" x="6" y="144" width="388" height="44"></rect>
-		<text class="dg-t" x="200" y="171" text-anchor="middle">stop · clean up · live untouched</text>
+		<text class="dg-t" x="200" y="171" text-anchor="middle">stop; live app keeps running</text>
 
 		<line class="dg-line dash" x1="620" y1="94" x2="620" y2="142" marker-end="url(#ah-deploy)"></line>
-		<text class="dg-m" x="612" y="122" text-anchor="end">unhealthy</text>
+		<text class="dg-m" x="612" y="122" text-anchor="end">breaks</text>
 		<rect class="dg-box" x="426" y="144" width="248" height="44"></rect>
-		<text class="dg-t" x="550" y="171" text-anchor="middle">switch back to old release</text>
+		<text class="dg-t" x="550" y="171" text-anchor="middle">switch back to old version</text>
 	</svg>
 </Diagram>

@@ -1,0 +1,29 @@
+---
+title: Rust
+description: Deploy a Rust web server built in release mode.
+---
+
+import Install from '../../../../components/Install.astro';
+
+This builds your Rust server in release mode and runs it on a slim Debian image.
+
+<Install name="rust" />
+
+## What the files do
+
+The `Dockerfile` builds the binary called `server` with `cargo build --release`, then copies it into Debian with `curl` installed for the health check.
+
+The health check in `compose.yaml` asks for `/health` on port 8080. Add a `/health` route that answers `200 OK` when your server is ready.
+
+## Things you might change
+
+**Your binary's name.** If it isn't called `server`, change `ARG BIN=server` in the `Dockerfile`, or set it from `compose.yaml`:
+
+```yaml
+    build:
+      context: .
+      args:
+        BIN: my-app
+```
+
+**A different port.** Change `8080` in the `Dockerfile`, in `expose`, and in the health check.

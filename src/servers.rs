@@ -263,7 +263,7 @@ pub fn render(reply: &Reply<Listing>) -> String {
             reply
                 .next
                 .iter()
-                .map(|hint| format!("  {:<width$}  {}", hint.cmd, hint.why)),
+                .map(|hint| format!("  {:<width$}  {}", hint.cmd, hint.reason)),
         );
     }
     text.join("\n")
@@ -287,10 +287,10 @@ fn login_word(login: Login) -> &'static str {
     }
 }
 
-fn hint(cmd: &str, why: &str) -> Hint {
+fn hint(cmd: &str, reason: &str) -> Hint {
     Hint {
         cmd: cmd.into(),
-        why: why.into(),
+        reason: reason.into(),
     }
 }
 

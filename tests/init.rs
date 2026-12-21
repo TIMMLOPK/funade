@@ -33,6 +33,7 @@ fn setup(dir: &Path) -> Setup {
         },
         binary: dir.join("bin/funade"),
         unit: dir.join("systemd/funade.service"),
+        owner: None,
     }
 }
 
@@ -289,7 +290,7 @@ fn an_app_name_that_cannot_name_containers_is_refused() {
 #[test]
 fn init_runs_without_a_config_file() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_funade"))
-        .args(["init", "Bad Name"])
+        .args(["init", "Bad Name", "--json"])
         .env("FUNADE_CONFIG", "/nonexistent/funade.json")
         .env("PATH", "")
         .output()
@@ -297,4 +298,48 @@ fn init_runs_without_a_config_file() {
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["ok"], false);
     assert_ne!(reply["code"], "not_configured");
+}
+
+#[test]
+fn the_sudo_user_owns_the_repo_and_root_never_does() {
+    use funade::init::Owner;
+    assert_eq!(
+        Owner::from_sudo(Some("ec2-user"), Some("1000"), Some("1000")),
+        Some(Owner {
+            name: "ec2-user".into(),
+            uid: 1000,
+            gid: 1000
+        })
+    );
+    assert_eq!(
+        Owner::from_sudo(None, Some("1001"), Some("50")).map(|owner| owner.name),
+        Some("1001".into())
+    );
+    assert_eq!(Owner::from_sudo(Some("root"), Some("0"), Some("0")), None);
+    assert_eq!(Owner::from_sudo(None, None, None), None);
+    assert_eq!(Owner::from_sudo(Some("x"), Some("abc"), Some("1")), None);
+}
+
+#[test]
+fn init_under_sudo_reports_the_repo_owner() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = folder();
+    let here = fs::metadata(&dir).unwrap();
+    let setup = Setup {
+        owner: Some(funade::init::Owner {
+            name: "deploy".into(),
+            uid: here.uid(),
+            gid: here.gid(),
+        }),
+        ..setup(&dir)
+    };
+    let reply = run_on(&setup, &Fake::new(&dir)).unwrap();
+    let step = reply
+        .body
+        .steps
+        .iter()
+        .find(|step| step.what == "repo owner")
+        .unwrap();
+    assert_eq!(step.at, format!("{} deploy", setup.repo.display()));
+    assert_eq!(step.change, Change::Kept);
 }

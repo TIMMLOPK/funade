@@ -1,0 +1,66 @@
+---
+import { Code, Tabs, TabItem } from '@astrojs/starlight/components';
+import { item, registry } from '../registry';
+
+interface Props {
+	name: string;
+	domain?: string;
+}
+
+const { name, domain = 'app.example.com' } = Astro.props;
+const entry = registry().items.find((candidate) => candidate.name === name);
+if (!entry) throw new Error(`no starter called "${name}" in registry/registry.json`);
+const files = item(entry).files;
+
+const compose = files.find((file) => file.target === 'compose.yaml')?.content ?? '';
+const routed = servicesWithAPort(compose);
+const service = routed.length === 1 ? routed[0] : undefined;
+const caddyfile = service && `${domain} {\n    encode gzip zstd\n    import funade/${service}.caddy\n}\n`;
+
+const command = [`funade add ${name}`, ...(service ? [`funade add proxy --domain ${domain}`] : [])].join('\n');
+const written = [...files.map((file) => file.target), ...(caddyfile ? ['Caddyfile'] : [])];
+
+function servicesWithAPort(text: string): string[] {
+	const found: string[] = [];
+	let inServices = false;
+	let current: string | undefined;
+	for (const line of text.split('\n')) {
+		if (/^\S/.test(line)) {
+			inServices = line.startsWith('services:');
+			current = undefined;
+			continue;
+		}
+		if (!inServices) continue;
+		const service = line.match(/^ {2}([\w.-]+):\s*$/);
+		if (service) current = service[1];
+		else if (current && /^ {4}(expose|ports):/.test(line) && !found.includes(current)) found.push(current);
+	}
+	return found;
+}
+
+function language(target: string): string {
+	if (target.endsWith('.yaml') || target.endsWith('.yml')) return 'yaml';
+	if (target === 'Dockerfile') return 'dockerfile';
+	return 'txt';
+}
+---
+
+<Tabs syncKey="install">
+	<TabItem label="Command">
+		<Code code={command} lang="sh" frame="terminal" />
+		<p>
+			This writes {written.map((target, i) => (
+				<>
+					{i > 0 && (i === written.length - 1 ? ' and ' : ', ')}
+					<code>{target}</code>
+				</>
+			))} into your repo. It never overwrites a file you already have.
+			{service && <> Use your own domain in place of <code>{domain}</code>.</>}
+		</p>
+	</TabItem>
+	<TabItem label="Manual">
+		<p>Create {files.length + (caddyfile ? 1 : 0) === 1 ? 'this file' : 'these files'} at the root of your repo.</p>
+		{files.map((file) => <Code code={file.content} lang={language(file.target)} title={file.target} />)}
+		{caddyfile && <Code code={caddyfile} lang="txt" title="Caddyfile" />}
+	</TabItem>
+</Tabs>

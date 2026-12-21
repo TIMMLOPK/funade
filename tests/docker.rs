@@ -192,6 +192,7 @@ impl Bed {
     fn funade(&self, args: &[&str]) -> serde_json::Value {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_funade"))
             .args(args)
+            .env("FUNADE_JSON", "1")
             .env("FUNADE_CONFIG", &self.config)
             .current_dir(self.config.parent().unwrap())
             .output()

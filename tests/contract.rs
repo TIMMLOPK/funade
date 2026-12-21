@@ -62,8 +62,8 @@ fn failed_deploy_reads_as_documented() {
             "live": "a",
             "detail": "the release never passed its health check and took no traffic",
             "next": [
-                {"cmd": "funade logs --release b --errors", "why": "see why the health check never passed"},
-                {"cmd": "funade status", "why": "confirm the previous release still takes traffic"},
+                {"cmd": "funade logs --release b --errors", "reason": "see why the health check never passed"},
+                {"cmd": "funade status", "reason": "check your visitors are still on the previous version"},
             ],
         })
     );
@@ -82,7 +82,7 @@ fn successful_deploy_and_status_read_as_documented() {
             "ok": true,
             "sha": "a",
             "settled": false,
-            "next": [{"cmd": "funade status", "why": "check it settles when the soak window ends"}],
+            "next": [{"cmd": "funade status", "reason": "the previous version stays up as a fallback for a few minutes; check it is still healthy after that"}],
         })
     );
 

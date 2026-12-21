@@ -1117,10 +1117,10 @@ pub fn ask_domain(interactive: bool) -> Option<String> {
     None
 }
 
-fn hint(cmd: &str, why: &str) -> Hint {
+fn hint(cmd: &str, reason: &str) -> Hint {
     Hint {
         cmd: cmd.into(),
-        why: why.into(),
+        reason: reason.into(),
     }
 }
 

@@ -1,0 +1,32 @@
+---
+title: Next.js & Node.js
+description: Deploy Next.js, Remix, Nuxt, Astro SSR, Express or Hono with Funade.
+---
+
+import Install from '../../../../components/Install.astro';
+
+This works for any Node.js app that starts with `npm start` and listens on port 3000: Next.js, Remix, Nuxt, Astro with a server adapter, Express or Hono.
+
+<Install name="node" />
+
+## What the files do
+
+The `Dockerfile` installs your packages, runs `npm run build` if you have a build script, and starts the app with `npm start`. It sets `HOSTNAME`, `HOST` and `PORT` so the server listens on port 3000 on every address inside the container, which frameworks need before Caddy can reach them.
+
+The health check in `compose.yaml` asks for `/` and passes when the answer isn't an error. If your home page is slow or needs a login, point it at a lighter route, like `/api/health`.
+
+The `.dockerignore` keeps `node_modules`, build output and your `.env` out of the image, so builds are faster and secrets stay on your machine.
+
+## Things you might change
+
+**Environment variables.** Add them under `environment:` in `compose.yaml`, and put the values in `/var/lib/funade/<app>/<stage>/env` on the server:
+
+```yaml
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+```
+
+**Next.js.** Setting `output: 'standalone'` in `next.config.mjs` makes the image smaller and quicker to build.
+
+**A different port.** Change `3000` in the `Dockerfile`'s `PORT`, in `expose`, and in the health check.

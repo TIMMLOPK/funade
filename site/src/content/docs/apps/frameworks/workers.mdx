@@ -1,0 +1,25 @@
+---
+title: Workers & bots
+description: Deploy queue workers, chat bots and other apps that have no website.
+---
+
+import Install from '../../../../components/Install.astro';
+
+This is for apps that don't serve web pages, like a queue worker or a Discord or Telegram bot. They don't need a `Caddyfile`.
+
+<Install name="worker" />
+
+## What the file does
+
+`compose.yaml` builds your app from its own `Dockerfile` and restarts it if it crashes. You'll need to bring the `Dockerfile` yourself; the other starter pages have examples for most languages.
+
+Because nothing sends visitors to a worker, Funade doesn't run two copies side by side. On each push it builds the new version and restarts the worker in place.
+
+## Things you might change
+
+**Tokens and settings.** List them under `environment:`, and put the values in `/var/lib/funade/<app>/<stage>/env` on the server:
+
+```yaml
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN}
+```

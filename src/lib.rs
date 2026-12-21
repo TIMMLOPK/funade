@@ -19,3 +19,4 @@ pub mod scenario;
 pub mod servers;
 pub mod sim;
 pub mod store;
+pub mod text;

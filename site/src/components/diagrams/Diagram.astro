@@ -16,7 +16,8 @@ const { caption } = Astro.props;
 		margin: 1.5rem 0;
 		padding: 1.25rem;
 		border: 1px solid var(--sl-color-gray-5);
-		background: var(--sl-color-black);
+		border-radius: var(--radius);
+		background: var(--sl-color-gray-6);
 	}
 	.diagram-scroll {
 		overflow-x: auto;
@@ -26,17 +27,17 @@ const { caption } = Astro.props;
 		width: 100%;
 		min-width: 34rem;
 		height: auto;
-		font-family: var(--sl-font-mono);
+		font-family: var(--sl-font);
 	}
 	.diagram figcaption {
 		margin-top: 0.75rem;
-		font-family: var(--sl-font-mono);
 		font-size: var(--sl-text-xs);
 		color: var(--sl-color-gray-3);
 	}
 	.dg-box {
-		fill: var(--sl-color-gray-6);
-		stroke: var(--sl-color-gray-4);
+		fill: var(--sl-color-black);
+		stroke: var(--sl-color-gray-5);
+		rx: 6px;
 	}
 	.dg-box.inv {
 		fill: var(--sl-color-white);
@@ -85,6 +86,6 @@ const { caption } = Astro.props;
 		fill: var(--sl-color-gray-4);
 	}
 	.dg-b {
-		font-weight: 700;
+		font-weight: 600;
 	}
 </style>

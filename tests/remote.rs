@@ -99,6 +99,7 @@ impl Bed {
             .current_dir(&self.repo)
             .env("PATH", path)
             .env("FAKE", &self.dir)
+            .env("FUNADE_JSON", "1")
             .env("FUNADE_CONFIG", self.dir.join("no-config.json"))
             .env("GIT_CEILING_DIRECTORIES", &self.dir)
             .env_remove("FUNADE_SERVER")
@@ -349,7 +350,7 @@ fn init_reply_for(stage: &str, branch: &str) -> Value {
             {"what": "binary", "at": "/usr/local/bin/funade", "change": "kept"},
             {"what": "repo", "at": "/srv/git/shop.git", "change": "created"},
         ],
-        "next": [{"cmd": "git remote add funade root@ip-10-0-0-1:/srv/git/shop.git", "why": "x"}],
+        "next": [{"cmd": "git remote add funade root@ip-10-0-0-1:/srv/git/shop.git", "reason": "x"}],
     })
 }
 

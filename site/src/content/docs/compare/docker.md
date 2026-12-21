@@ -19,8 +19,8 @@ Funade doesn't replace Docker Compose; it runs it for you. Your `compose.yaml` i
 | **Rollback** | Check out an old commit and rebuild | Automatic for 5 minutes after going live, or `funade rollback` to any earlier release that passed |
 | **HTTPS and routing** | Set up a reverse proxy and certificates yourself | Caddy is set up for you, with automatic certificates |
 | **Release history** | Whatever you remember or log yourself | Every deployed commit, with its outcome and logs, even after cleanup |
-| **Staging** | A second copy of the project, by hand | Add a [stage](/guides/concepts/#1-apps-and-stages) that tracks another branch |
-| **Output for scripts and agents** | Mixed human-readable text | One JSON object per command, with suggested next steps |
+| **Staging** | A second copy of the project, by hand | Add a [stage](/guides/concepts/#a-few-words-youll-see) that tracks another branch |
+| **Output for scripts and agents** | Mixed human-readable text | Plain sentences, or JSON with `--json`, with suggested next steps |
 
 ## What actually changes in a deploy
 
@@ -34,19 +34,19 @@ Funade splits the work so a bad release can't take you down:
 4. **Switch** Caddy over to the new containers without dropping connections.
 5. **Keep watching** for 5 minutes with the old containers still running, and switch back automatically if the new ones turn unhealthy.
 
-Databases, services with volumes, and background workers can't safely run two copies, so Funade updates those in place the way Compose would. Migrations run as one-off jobs before the new release starts. See [Web services vs. everything else](/guides/concepts/#4-web-services-vs-everything-else).
+Databases, services with volumes, and background workers can't safely run two copies, so Funade updates those in place the way Compose would. Migrations run as one-off jobs before the new release starts. See [Which services get zero downtime](/guides/concepts/#which-services-get-zero-downtime).
 
 ## What stays the same
 
-- **Your `compose.yaml`.** No new manifest format. Ports, volumes, networks, `depends_on`, and environment variables work as written. See [Docker Compose](/apps/docker/).
+- **Your `compose.yaml`.** No new manifest format. Ports, volumes, networks, `depends_on`, and environment variables work as written. See [compose.yaml](/apps/docker/).
 - **Your local workflow.** Keep running `docker compose up` on your laptop. Funade strips host-published `ports` and `container_name` only on the server, while two copies run side by side.
 - **Your way out.** If you stop using Funade, the same files still work with plain `docker compose up`.
 
 ## What you need to add
 
 - A `healthcheck` on each web service, so Funade knows when the new version is ready.
-- A `Caddyfile` that imports `funade/<service>.caddy` for each service that should get web traffic. See [Caddy & routing](/apps/caddy/).
-- A one-time `sudo funade init <app>` on the server. See [Getting started](/guides/getting-started/).
+- A `Caddyfile` that imports `funade/<service>.caddy` for each service that should get web traffic. See [Domains and HTTPS](/apps/caddy/).
+- A one-time `funade init <app> --server <address>`. See [Getting started](/guides/getting-started/).
 
 ## When plain Docker Compose is enough
 

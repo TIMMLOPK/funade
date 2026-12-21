@@ -1,0 +1,22 @@
+---
+title: Vite & static sites
+description: Deploy static sites and single-page apps built with Vite, React, Vue or Astro.
+---
+
+import Install from '../../../../components/Install.astro';
+
+This is for sites that build to a folder of plain files, like a Vite, React, Vue or Astro site without a server.
+
+<Install name="static" />
+
+## What the files do
+
+The `Dockerfile` builds your site with `npm run build`, then copies the `dist` folder into a small Caddy image that serves it. Any path that isn't a real file falls back to `index.html`, so client-side routing works.
+
+The health check in `compose.yaml` just asks for the home page.
+
+## Things you might change
+
+**A different output folder.** If your build writes somewhere other than `dist`, like `build` or `out`, change `/app/dist` in the `Dockerfile`.
+
+**A different package manager.** Swap `npm ci` and `npm run build` for the `pnpm`, `yarn` or `bun` equivalents, and copy that tool's lock file instead of `package*.json`.

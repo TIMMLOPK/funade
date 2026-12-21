@@ -1,13 +1,13 @@
 ---
-title: Docker Compose
-description: How Funade builds, health-checks, and runs your compose.yaml services.
+title: compose.yaml
+description: How Funade reads your compose.yaml, including ports, health checks, databases, migrations and environment variables.
 ---
 
-Funade uses your existing `compose.yaml` directly—there is no proprietary manifest format to learn. Here is how Funade handles ports, health checks, databases, migrations, and environment variables.
+Funade uses your `compose.yaml` as it is. There's no new file format to learn, and the same file keeps working with plain `docker compose up` on your laptop. This page covers the few things Funade cares about.
 
-## Exposing a web service's port
+## Say which port your web service listens on
 
-For any service routed through Caddy, declare the container port using either `expose` or `ports`:
+Caddy needs to know which port to send visitors to. Use `expose` (or `ports`) on each web service:
 
 ```yaml
 services:
@@ -17,11 +17,11 @@ services:
       - "3000"
 ```
 
-If you keep `ports: ["3000:3000"]` for local development, that works too. When Funade runs two copies of `web` side by side during a deploy, it automatically strips host-published `ports` and `container_name` so the old and new containers don't collide.
+If you keep `ports: ["3000:3000"]` for local development, that's fine. On the server, Funade removes `ports` and `container_name` from web services, because the old and new copies run side by side during a deploy and would otherwise clash.
 
-## Health checks
+## Add a health check
 
-Add a `healthcheck` to every web service so Funade knows when the new container is actually ready to serve requests:
+Give every web service a `healthcheck`. It's how Funade knows the new version is really ready before sending visitors to it:
 
 ```yaml
 services:
@@ -37,23 +37,25 @@ services:
       start_period: 10s
 ```
 
-Without a `healthcheck`, Funade can only verify that the container didn't crash on startup—it can't tell whether your app finished booting or is returning 500s.
+Without one, Funade can only tell that the container didn't crash. It can't tell whether your app finished starting up, or whether it's answering every request with an error.
 
-> **Tip:** If your base image doesn't include `curl`, use `wget -qO- http://localhost:3000/health` or a tiny script in your app's runtime (like `node -e` or `python -c`).
+:::tip
+If your image doesn't have `curl`, use `wget -qO- http://localhost:3000/health`, or a one-liner in your app's language, like `node -e` or `python -c`.
+:::
 
-## Databases, volumes, and workers
+## Databases, volumes and workers
 
-Funade automatically detects services that shouldn't run two copies at once and updates them in place:
+Some services must never run as two copies at once. Funade spots them and restarts them in place instead:
 
-- Services with a writable `volumes` mount (like Postgres, Redis, or file uploads)
-- Services using `volumes_from` or `network_mode`
-- Background workers or non-HTTP services not imported in your `Caddyfile`
+- services with a writable volume, like Postgres, Redis, or a folder of uploads,
+- services that use `volumes_from` or `network_mode`,
+- workers and anything else that isn't in your `Caddyfile`.
 
-When an in-place service changes, Funade restarts it briefly. Keep in mind that an in-place service cannot `depends_on` a web service (since web services are swapped on a separate zero-downtime schedule).
+When one of these changes, it restarts briefly, the same as with plain Docker Compose. One rule follows from this: a service that restarts in place can't `depends_on` a web service, because web services are swapped separately.
 
-## Running database migrations (one-off jobs)
+## Database migrations
 
-Define migrations as a regular Compose service and have your web service wait for it using `condition: service_completed_successfully`:
+Make your migration a normal service, and have your web service wait for it to finish with `condition: service_completed_successfully`. Funade runs it to the end before starting the new version:
 
 ```yaml
 services:
@@ -83,9 +85,9 @@ services:
         condition: service_completed_successfully
 ```
 
-Because both the old and new versions of `web` run against the same database during a deploy (and rollbacks don't undo migrations), keep schema changes backward-compatible: add new columns before your code reads them, and remove old columns in a later deploy.
+During a deploy the old and new versions both use the same database for a short while, and a rollback doesn't undo a migration. So make each change one the old version can live with: add new columns before your code reads them, and remove old ones in a later deploy.
 
 ## Networks and environment variables
 
-- **Networks:** Your own Compose networks work as written. Funade attaches Caddy-routed services to the shared `funade-edge` network automatically—don't declare a network named `funade-edge` yourself.
-- **Environment variables:** `${NAME}` placeholders in `compose.yaml` are resolved from your server's environment. Make sure any new variable is listed under `environment:` (or `env_file:`) for the service that reads it.
+**Networks.** Your own networks work as written. Funade also connects each web service to a network called `funade-edge` so Caddy can reach it, so don't create a network with that name yourself.
+**Environment variables.** Put your secrets and settings in `/var/lib/funade/<app>/<stage>/env` on the server. `${NAME}` in `compose.yaml` is filled in from there. Remember to list each variable under `environment:` (or use `env_file:`) for the service that needs it.

@@ -137,6 +137,12 @@ impl Checkout for Git {
     }
 }
 
+pub fn git(repo: &Path, args: &[&str]) -> Result<String> {
+    let mut all = vec!["-c", "safe.directory=*"];
+    all.extend_from_slice(args);
+    run("git", &all, repo)
+}
+
 pub fn run(program: &str, args: &[&str], dir: &Path) -> Result<String> {
     let output = process::output(program, args, dir)?;
     if output.exit_ok {
@@ -170,7 +176,7 @@ pub fn fetch(stage: &Stage) -> Result<()> {
         return Ok(());
     };
     let refspec = format!("+refs/heads/{}:{}", stage.branch, head_ref(stage));
-    run("git", &["fetch", "--quiet", remote, &refspec], &stage.repo)
+    git(&stage.repo, &["fetch", "--quiet", remote, &refspec])
         .map(drop)
         .map_err(|error| match error {
             PortError::Failed(detail) => PortError::Unavailable(detail),
@@ -197,12 +203,7 @@ fn pin_file(stage: &Stage) -> PathBuf {
 
 pub fn want(stage: &Stage) -> Result<Want> {
     let commit = format!("{}^{{commit}}", head_ref(stage));
-    let head = run(
-        "git",
-        &["rev-parse", "--verify", "--quiet", &commit],
-        &stage.repo,
-    )
-    .map_err(|_| {
+    let head = git(&stage.repo, &["rev-parse", "--verify", "--quiet", &commit]).map_err(|_| {
         let repo = stage.repo.display();
         PortError::Unavailable(match &stage.remote {
             Some(remote) => format!(
@@ -260,10 +261,9 @@ pub fn checkout(repo: &Path, sha: &Sha, into: &Path) -> Result<()> {
     )?;
 
     let (archive_path, partial_path) = (path(&archive), path(&partial));
-    let unpacked = run(
-        "git",
-        &["archive", "--format=tar", "-o", &archive_path, sha.as_str()],
+    let unpacked = git(
         repo,
+        &["archive", "--format=tar", "-o", &archive_path, sha.as_str()],
     )
     .and_then(|_| run("tar", &["-xf", &archive_path, "-C", &partial_path], parent));
     let cleaned = io(

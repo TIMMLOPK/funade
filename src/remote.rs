@@ -442,7 +442,7 @@ fn invocation(args: &[String]) -> String {
         .chain(args.iter().map(String::as_str))
         .map(quote)
         .collect();
-    format!("as_root {}", line.join(" "))
+    format!("as_root env FUNADE_JSON=1 {}", line.join(" "))
 }
 
 pub fn script(args: &[String]) -> String {
@@ -784,7 +784,7 @@ fn init(
     } else {
         "funade status".into()
     };
-    next.push(hint(status, "see the verdict of the first deploy"));
+    next.push(hint(status, "see whether the first deploy went live"));
     reply["next"] = serde_json::to_value(next).expect("hints serialise");
     Ok(Output {
         ok: true,
@@ -864,10 +864,10 @@ fn put_setting(key: &str, value: &str, dir: &Path) -> Result<&'static str, Outpu
     Ok(if had.is_some() { "updated" } else { "created" })
 }
 
-fn hint(cmd: String, why: &str) -> Hint {
+fn hint(cmd: String, reason: &str) -> Hint {
     Hint {
         cmd,
-        why: why.into(),
+        reason: reason.into(),
     }
 }
 

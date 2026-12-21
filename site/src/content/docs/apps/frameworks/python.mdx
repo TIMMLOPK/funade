@@ -1,0 +1,30 @@
+---
+title: Python + Postgres
+description: Deploy FastAPI or another Python web app with Postgres and a migration step.
+---
+
+import Install from '../../../../components/Install.astro';
+
+This sets up a Python web app, a Postgres database that keeps its data between deploys, and a migration step that runs before each new version starts.
+
+<Install name="python" />
+
+## What the files do
+
+`compose.yaml` has three services:
+
+- **`db`** is Postgres. Its data lives in a volume, so Funade restarts it in place instead of running two copies.
+- **`migrate`** runs `alembic upgrade head` once the database is healthy, then exits.
+- **`web`** is your app. It waits for `migrate` to finish, and it's the only service Caddy sends visitors to.
+
+The `Dockerfile` installs `requirements.txt` and starts the app with Uvicorn on port 8000. The health check asks for `/health`, so add that route to your app.
+
+## Things you might change
+
+**The database password.** Put `POSTGRES_PASSWORD=...` in `/var/lib/funade/<app>/<stage>/env` on the server before your first deploy.
+
+**Django.** Change the `migrate` command to `["python", "manage.py", "migrate"]`, and start the app with Gunicorn instead of Uvicorn.
+
+**Your app's module.** The `Dockerfile` starts `main:app`. Change it if your app object lives somewhere else.
+
+Migrations run while the old version is still serving visitors, so keep each one safe for the old code too. [compose.yaml](/apps/docker/#database-migrations) explains how.

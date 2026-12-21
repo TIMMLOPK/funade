@@ -1,4 +1,3 @@
-use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -15,11 +14,16 @@ use funade::release::validate_name;
 use funade::remote;
 use funade::scenario;
 use funade::servers;
+use funade::text;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let output = run(&cli).unwrap_or_else(Output::from);
-    println!("{}", output.json);
+    if cli.json {
+        println!("{}", output.json);
+    } else {
+        println!("{}", text::render(&cli.command, &output.json));
+    }
     if output.ok {
         ExitCode::SUCCESS
     } else {
@@ -71,7 +75,7 @@ fn run(cli: &Cli) -> Result<Output, Failure> {
         return Ok(add::run_in(&request, here, &mut terminal));
     }
     if matches!(cli.command, Command::Servers) {
-        return Ok(servers::run(cli, here, std::io::stdout().is_terminal()));
+        return Ok(servers::run(cli, here, !cli.json));
     }
     let interactive = remote::interactive();
     match remote::find(cli, here, interactive) {

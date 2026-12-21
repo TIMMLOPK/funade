@@ -1,65 +1,40 @@
 ---
-title: Concepts
-description: How Funade thinks about apps, releases, health checks, and traffic.
+title: How Funade works
+description: What happens when you push, and a few words the rest of the docs use.
 ---
 
-import StagesDiagram from '../../../components/diagrams/StagesDiagram.astro';
-import ReleasesDiagram from '../../../components/diagrams/ReleasesDiagram.astro';
 import DeployDiagram from '../../../components/diagrams/DeployDiagram.astro';
-import ServicesDiagram from '../../../components/diagrams/ServicesDiagram.astro';
 
-Before you install Funade, it helps to know the handful of ideas it's built around. Everything in Funade flows from these four concepts.
+Funade lives on your server. When you push a new commit, it builds it, starts it next to the version that's already running, and only sends visitors to it once it's working. If anything goes wrong along the way, your current version just keeps running.
 
-## 1. Apps and stages
-
-An **app** is your project (for example, `shop`). Each app has one or more **stages**, and each stage deploys one Git branch. You choose both the stage names and the branches. When a new commit lands on a stage's branch, Funade deploys it to that stage.
-
-`funade init` starts you with a single stage named `prod` that deploys `main`; change either with `--stage` and `--branch`. Add more stages anytime in `/etc/funade/config.json`:
-
-```json
-"stages": {
-  "prod": { "branch": "release" },
-  "staging": { "branch": "main" }
-}
-```
-
-<StagesDiagram />
-
-## 2. Releases
-
-Every Git commit you deploy becomes a **release**, identified by its commit SHA (like `3f9a1c0`).
-
-Funade keeps track of which releases passed and which failed:
-- You can inspect logs from any past release—even one that failed and was already cleaned up.
-- You can roll back to any earlier release that passed.
-- A commit that failed won't be retried automatically; push a new commit with a fix to trigger a fresh deploy.
-
-<ReleasesDiagram />
-
-## 3. How a deploy works
-
-When you push a commit, Funade runs through a simple, safe sequence:
+## What happens when you push
 
 <DeployDiagram />
 
-1. **Build** — Builds your Docker Compose images for that commit.
-2. **Start alongside live** — Starts the new web containers next to your currently running app. Your users are still hitting the old version.
-3. **Health check** — Waits until the new containers pass their Docker `healthcheck`. If they crash or time out, Funade cleans them up and stops—your live app is never touched.
-4. **Switch traffic** — Updates Caddy to route traffic to the new containers with zero downtime.
-5. **Safety net (soak)** — Keeps the old containers running for 5 minutes after going live. If the new version becomes unhealthy during that window, Funade switches traffic back automatically.
+1. **Build.** Funade builds your Docker images for the new commit. If the build fails, it stops here.
+2. **Start.** It starts the new containers alongside the old ones. Your visitors are still on the old version at this point.
+3. **Check.** It waits for the new containers to pass their Docker `healthcheck`. If they crash or never become healthy, Funade removes them and stops. Your live app is never touched.
+4. **Switch.** It tells Caddy to send visitors to the new containers. This happens without dropping any requests.
+5. **Keep the old version ready.** For the next 5 minutes, the old containers keep running. If the new version stops passing its health check in that time, Funade sends visitors back to the old one by itself.
 
-## 4. Web services vs. everything else
+After those 5 minutes the old containers are stopped, but they stay on the server, so you can still go back to that version later with `funade rollback`.
 
-Not every container can run two copies side by side. Funade automatically groups the services in your `compose.yaml` into three buckets:
+## A few words you'll see
 
-<ServicesDiagram />
+**App** is your project, like `shop`. You give it a name when you run `funade init`.
 
-- **Web services** (imported in your `Caddyfile`) — Deployed side by side with zero downtime and automatic rollback.
-- **Stateful & background services** (databases, services with volumes, background workers, or `network_mode`) — Updated in place with a brief restart when they change.
-- **One-off jobs** (like database migrations that another service waits on with `condition: service_completed_successfully`) — Run to completion before the new release starts.
+**Stage** is one running copy of your app that follows one Git branch. You start with a single stage called `prod` that follows `main`. If you want a staging site that follows `develop`, that's a second stage. Most people only ever need the one.
 
-See the [Docker Compose](/apps/docker/) and [Caddy & routing](/apps/caddy/) guides for details.
+**Release** is one commit that Funade tried to deploy, named by its commit hash (like `3f9a1c0`). Funade remembers every release, whether it worked or not, and keeps its logs even after its containers are gone. That's why you can read the logs of a deploy that failed yesterday.
 
----
+## Which services get zero downtime
 
-Ready to try it? Head to [Getting started](/guides/getting-started/).
+Not every container can safely run twice at the same time. Two copies of a database writing to the same files would be a disaster, for example. So Funade sorts the services in your `compose.yaml` into three groups and handles each one differently:
+
+| Kind of service | How Funade recognises it | What happens when you deploy |
+| --- | --- | --- |
+| **Web services** | It's imported in your `Caddyfile` | A new copy starts next to the old one. No downtime, and Funade switches back on its own if the new one breaks. |
+| **Databases, workers and anything that stores data** | It has a volume, uses `network_mode`, or isn't in your `Caddyfile` | It's restarted in place when it changes, with a short restart, just like plain Docker Compose. |
+| **One-off jobs** | Another service waits for it with `condition: service_completed_successfully` | It runs to completion before the new version starts. This is where database migrations go. |
+
+[compose.yaml](/apps/docker/) and [Domains and HTTPS](/apps/caddy/) go into more detail.
