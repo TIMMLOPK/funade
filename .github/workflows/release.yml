@@ -29,6 +29,15 @@ jobs:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -yq musl-tools
+      - name: Stamp the tag's version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
+            || { echo "tag $GITHUB_REF_NAME is not vX.Y.Z" >&2; exit 1; }
+          perl -0pi -e "s/(\[package\]\nname = \"funade\"\nversion = )\"[^\"]*\"/\$1\"$version\"/" Cargo.toml
+          perl -0pi -e "s/(name = \"funade\"\nversion = )\"[^\"]*\"/\$1\"$version\"/" Cargo.lock
+          grep -qx "version = \"$version\"" Cargo.toml
+          grep -A1 -x 'name = "funade"' Cargo.lock | grep -qx "version = \"$version\""
       - run: |
           rustup target add ${{ matrix.target }}
           cargo build --release --locked --target ${{ matrix.target }}
